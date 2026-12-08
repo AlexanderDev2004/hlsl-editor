@@ -1,15 +1,20 @@
-// Global keyboard shortcuts. The binding table is built from the Model's
+// Global keyboard shortcuts. The binding table is rebuilt from the Model's
 // keymap so users can rebind commands in Settings. Typing inside inputs is
-// suppressed by default so Delete/undo never fire while editing a number.
-// While a shortcut is being recorded, every other binding is disabled and a
-// dedicated listener captures the next key press.
+// ignored, and while a shortcut is being recorded the next key press is
+// captured instead of running its command.
 
-import { Effect, Option, Schema, Stream } from 'effect'
-import { Subscription } from 'foldkit'
+import { Option } from 'effect'
+
+import { HtmlSubscription } from '@effect/ui/html'
 
 import { Message } from './message'
 import type { Model } from './model'
-import { SHORTCUT_COMMANDS, bindingFor } from './shortcuts'
+import {
+  SHORTCUT_COMMANDS,
+  bindingFor,
+  bindingFromKeyEvent,
+  bindingsEqual,
+} from './shortcuts'
 
 const SHORTCUT_MESSAGES: Record<string, () => Message> = {
   delete: () => Message.PressedDelete(),
@@ -24,8 +29,6 @@ const SHORTCUT_MESSAGES: Record<string, () => Message> = {
   settings: () => Message.PressedSettings(),
 }
 
-// Foldkit resolves `Mod` to Meta on Apple platforms and Control elsewhere;
-// recording mirrors that choice so a binding stays portable.
 function isApplePlatform(): boolean {
   if (typeof navigator === 'undefined') {
     return false
@@ -33,72 +36,87 @@ function isApplePlatform(): boolean {
   return /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
 }
 
-export const subscriptions = Subscription.make<Model, Message>()(entry => ({
-  keys: entry(
-    {
-      keymap: Schema.Record(Schema.String, Schema.String),
-      isRecording: Schema.Boolean,
-      isSettingsOpen: Schema.Boolean,
-    },
-    {
-      modelToDependencies: model => ({
-        keymap: model.keymap,
-        isRecording: Option.isSome(model.recordingAction),
-        isSettingsOpen: model.settingsOpen,
-      }),
-      dependenciesToStream: ({ keymap, isRecording, isSettingsOpen }) => {
-        const shortcutBindings = SHORTCUT_COMMANDS.flatMap(command => {
-          const binding = bindingFor(keymap, command)
-          const mapEvent = SHORTCUT_MESSAGES[command.id]
-          if (binding === '' || mapEvent === undefined) {
-            return []
-          }
-          const isEnabled =
-            command.id === 'settings'
-              ? !isRecording
-              : !isRecording && !isSettingsOpen
-          return [{ keys: binding, isEnabled, mapEvent }]
-        })
-        const bindings: ReadonlyArray<Subscription.KeyBinding<Message>> = [
-          ...shortcutBindings,
-          {
-            keys: 'Escape',
-            isEnabled: !isRecording,
-            mapEvent: () => Message.PressedEscape(),
-          },
-        ]
-        return Stream.merge(
-          Subscription.keyBindings<Message>({ bindings }),
-          Stream.when(
-            Subscription.fromEventFilterMapPreventDefault({
-              target: window,
-              type: 'keydown',
-              filterMapEvent: (event): Option.Option<Message> => {
-                if (
-                  event.key === 'Escape' &&
-                  !event.ctrlKey &&
-                  !event.metaKey &&
-                  !event.altKey &&
-                  !event.shiftKey
-                ) {
-                  return Option.some(Message.CancelledShortcutRecording())
-                }
-                return Option.some(
-                  Message.CapturedShortcut({
-                    key: event.key,
-                    ctrlKey: event.ctrlKey,
-                    metaKey: event.metaKey,
-                    altKey: event.altKey,
-                    shiftKey: event.shiftKey,
-                    isApple: isApplePlatform(),
-                  }),
-                )
-              },
-            }),
-            Effect.sync(() => isRecording),
-          ),
+function recordingMessage(
+  key: string,
+  ctrlKey: boolean,
+  metaKey: boolean,
+  altKey: boolean,
+  shiftKey: boolean,
+): Message | undefined {
+  if (key === 'Escape' && !ctrlKey && !metaKey && !altKey && !shiftKey) {
+    return Message.CancelledShortcutRecording()
+  }
+  if (
+    key === '' ||
+    key === 'Shift' ||
+    key === 'Control' ||
+    key === 'Alt' ||
+    key === 'Meta'
+  ) {
+    return undefined
+  }
+  return Message.CapturedShortcut({
+    key,
+    ctrlKey,
+    metaKey,
+    altKey,
+    shiftKey,
+    isApple: isApplePlatform(),
+  })
+}
+
+export const subscriptions = (model: Model) => [
+  HtmlSubscription.onDocument(
+    'keydown',
+    (event): Message | undefined => {
+      if (event.repeat) {
+        return undefined
+      }
+      const recording = Option.isSome(model.recordingAction)
+      if (recording) {
+        return recordingMessage(
+          event.key,
+          event.ctrl,
+          event.meta,
+          event.alt,
+          event.shift,
         )
-      },
+      }
+      if (event.editable) {
+        return undefined
+      }
+      if (event.key === 'Escape') {
+        return Message.PressedEscape()
+      }
+      const binding = Option.getOrNull(
+        bindingFromKeyEvent(
+          {
+            key: event.key,
+            ctrlKey: event.ctrl,
+            metaKey: event.meta,
+            altKey: event.alt,
+            shiftKey: event.shift,
+          },
+          isApplePlatform(),
+        ),
+      )
+      if (binding === null) {
+        return undefined
+      }
+      const command = SHORTCUT_COMMANDS.find(candidate => {
+        if (candidate.id === 'settings') {
+          return bindingsEqual(bindingFor(model.keymap, candidate), binding)
+        }
+        if (model.settingsOpen) {
+          return false
+        }
+        return bindingsEqual(bindingFor(model.keymap, candidate), binding)
+      })
+      if (command === undefined) {
+        return undefined
+      }
+      return SHORTCUT_MESSAGES[command.id]?.()
     },
+    { preventDefault: true },
   ),
-}))
+]

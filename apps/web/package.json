@@ -12,21 +12,15 @@
     "lint": "oxlint src"
   },
   "dependencies": {
-    "@effect/platform-browser": "4.0.0",
-    "@foldkit/ui": "0.166.0",
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
     "@hlsl-editor/graph": "workspace:*",
     "@hlsl-editor/hlsl": "workspace:*",
     "@hlsl-editor/shader-compiler": "workspace:*",
     "@hlsl-editor/shader-nodes": "workspace:*",
     "@hlsl-editor/shader-types": "workspace:*",
-    "effect": "4.0.0",
-    "foldkit": "0.166.0"
+    "effect": "4.1.6"
   },
   "devDependencies": {
-    "@foldkit/devtools": "0.166.0",
-    "@foldkit/devtools-mcp": "0.24.1",
-    "@foldkit/oxlint-plugin": "0.15.2",
-    "@foldkit/vite-plugin": "0.26.1",
     "@tailwindcss/vite": "^4.3.3",
     "happy-dom": "^20.14.5",
     "oxfmt": "^0.66.0",

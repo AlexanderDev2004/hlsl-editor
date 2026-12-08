@@ -1,9 +1,9 @@
-// One-shot side effects. Definitions live beside the update that
-// returns them; every failure is caught into a failure Message.
+// One-shot side effects as Effect UI Commands. Definitions live beside the
+// update that runs them; every failure is caught into a failure Message.
 
-import { Effect, Option, Schema } from 'effect'
-import { Command } from 'foldkit'
-import { readAsText, select } from 'foldkit/file'
+import { Effect, Schema } from 'effect'
+
+import { Command } from '@effect/ui'
 
 import { Message } from './message'
 import { SETTINGS_KEY, STORAGE_KEY } from './model'
@@ -19,10 +19,10 @@ function storage(): Storage | null {
   }
 }
 
-export const PersistGraph = Command.define('PersistGraph', {
-  args: { json: Schema.String },
-  messages: [Message.CompletedPersistGraph, Message.FailedPersistGraph],
-  execute: ({ json }) =>
+export const PersistGraph = Command.make(
+  'PersistGraph',
+  { args: { json: Schema.String } },
+  ({ json }) =>
     Effect.sync(() => {
       const store = storage()
       if (store === null) {
@@ -37,15 +37,10 @@ export const PersistGraph = Command.define('PersistGraph', {
         Effect.succeed(Message.FailedPersistGraph({ reason: String(error) })),
       ),
     ),
-})
+)
 
-export const LoadGraph = Command.define('LoadGraph', {
-  messages: [
-    Message.CompletedLoadGraph,
-    Message.CompletedLoadEmpty,
-    Message.FailedLoadGraph,
-  ],
-  execute: Effect.sync(() => {
+export const LoadGraph = Command.make('LoadGraph', {}, () =>
+  Effect.sync(() => {
     const store = storage()
     if (store === null) {
       return Message.CompletedLoadEmpty()
@@ -60,15 +55,10 @@ export const LoadGraph = Command.define('LoadGraph', {
       Effect.succeed(Message.FailedLoadGraph({ reason: String(error) })),
     ),
   ),
-})
+)
 
-export const LoadSettings = Command.define('LoadSettings', {
-  messages: [
-    Message.CompletedLoadSettings,
-    Message.CompletedLoadSettingsEmpty,
-    Message.FailedLoadSettings,
-  ],
-  execute: Effect.sync(() => {
+export const LoadSettings = Command.make('LoadSettings', {}, () =>
+  Effect.sync(() => {
     const store = storage()
     if (store === null) {
       return Message.CompletedLoadSettingsEmpty()
@@ -83,12 +73,12 @@ export const LoadSettings = Command.define('LoadSettings', {
       Effect.succeed(Message.FailedLoadSettings({ reason: String(error) })),
     ),
   ),
-})
+)
 
-export const PersistSettings = Command.define('PersistSettings', {
-  args: { json: Schema.String },
-  messages: [Message.CompletedPersistSettings, Message.FailedPersistSettings],
-  execute: ({ json }) =>
+export const PersistSettings = Command.make(
+  'PersistSettings',
+  { args: { json: Schema.String } },
+  ({ json }) =>
     Effect.sync(() => {
       const store = storage()
       if (store === null) {
@@ -105,12 +95,12 @@ export const PersistSettings = Command.define('PersistSettings', {
         ),
       ),
     ),
-})
+)
 
-export const DownloadJson = Command.define('DownloadJson', {
-  args: { json: Schema.String, filename: Schema.String },
-  messages: [Message.CompletedExport],
-  execute: ({ json, filename }) =>
+export const DownloadJson = Command.make(
+  'DownloadJson',
+  { args: { json: Schema.String, filename: Schema.String } },
+  ({ json, filename }) =>
     Effect.sync(() => {
       const blob = new Blob([json], { type: 'application/json' })
       const url = URL.createObjectURL(blob)
@@ -123,48 +113,64 @@ export const DownloadJson = Command.define('DownloadJson', {
       URL.revokeObjectURL(url)
       return Message.CompletedExport()
     }).pipe(Effect.catch(() => Effect.succeed(Message.CompletedExport()))),
-})
+)
 
-export const PickImportFile = Command.define('PickImportFile', {
-  messages: [
-    Message.CompletedImportFile,
-    Message.CancelledImportFile,
-    Message.FailedImportFile,
-  ],
-  execute: Effect.flatMap(
-    select(['application/json', '.json']),
-    (opt: Option.Option<File>): ImportResult => {
-      if (!Option.isSome(opt)) {
-        return Effect.succeed(Message.CancelledImportFile())
-      }
-      return readAsText(opt.value).pipe(
-        Effect.map(text => Message.CompletedImportFile({ text })),
-        Effect.catch(error =>
-          Effect.succeed(Message.FailedImportFile({ reason: String(error) })),
-        ),
-      )
-    },
-  ).pipe(
-    Effect.catch(error =>
-      Effect.succeed(Message.FailedImportFile({ reason: String(error) })),
-    ),
-  ),
-})
+function pickJsonFile(): Promise<File | null> {
+  return new Promise(resolve => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'application/json,.json'
+    input.style.display = 'none'
+    const finish = (file: File | null) => {
+      input.remove()
+      resolve(file)
+    }
+    input.addEventListener('change', () => finish(input.files?.[0] ?? null))
+    input.addEventListener('cancel', () => finish(null))
+    document.body.appendChild(input)
+    input.click()
+  })
+}
 
-type ImportResult = Effect.Effect<
-  | ReturnType<typeof Message.CompletedImportFile>
-  | ReturnType<typeof Message.CancelledImportFile>
-  | ReturnType<typeof Message.FailedImportFile>
->
-
-export const CopyHlsl = Command.define('CopyHlsl', {
-  args: { code: Schema.String },
-  messages: [Message.CompletedCopyHlsl, Message.FailedCopyHlsl],
-  execute: ({ code }) =>
-    Effect.promise(() => navigator.clipboard.writeText(code)).pipe(
-      Effect.map(() => Message.CompletedCopyHlsl()),
+export const PickImportFile = Command.make(
+  'PickImportFile',
+  {},
+  () =>
+    Effect.tryPromise({
+      try: pickJsonFile,
+      catch: error => String(error),
+    }).pipe(
+      Effect.flatMap((file): Effect.Effect<Message> => {
+        if (file === null) {
+          return Effect.succeed(Message.CancelledImportFile())
+        }
+        return Effect.tryPromise({
+          try: () => file.text(),
+          catch: error => String(error),
+        }).pipe(
+          Effect.map(text => Message.CompletedImportFile({ text })),
+          Effect.catch(error =>
+            Effect.succeed(Message.FailedImportFile({ reason: String(error) })),
+          ),
+        )
+      }),
       Effect.catch(error =>
-        Effect.succeed(Message.FailedCopyHlsl({ reason: String(error) })),
+        Effect.succeed(Message.FailedImportFile({ reason: String(error) })),
+      ),
+    ) as Effect.Effect<Message>,
+)
+
+export const CopyShader = Command.make(
+  'CopyShader',
+  { args: { code: Schema.String, target: Schema.String } },
+  ({ code, target }) =>
+    Effect.tryPromise({
+      try: () => navigator.clipboard.writeText(code),
+      catch: error => String(error),
+    }).pipe(
+      Effect.map(() => Message.CompletedCopyShader({ target })),
+      Effect.catch(error =>
+        Effect.succeed(Message.FailedCopyShader({ reason: String(error) })),
       ),
     ),
-})
+)

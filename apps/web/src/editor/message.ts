@@ -2,15 +2,23 @@
 // something that happened. Verb-first past-tense names, no NoOp.
 
 import { Schema } from 'effect'
-import { defineMessageUnion } from 'foldkit/message'
+import { UiSchema } from '@effect/ui'
 
-export const Message = defineMessageUnion({
+export const Message = UiSchema.TaggedEnum({
   RequestedAddNode: { x: Schema.Number, y: Schema.Number },
+  RequestedPaletteAdd: {
+    nodeType: Schema.String,
+    x: Schema.Number,
+    y: Schema.Number,
+  },
+  ChangedBottomTab: { tab: Schema.String },
+  ChangedPaletteCategory: { category: Schema.String },
   ChangedNewNodeType: { nodeType: Schema.String },
   ChangedSearch: { text: Schema.String },
   SelectedSearchResult: { nodeId: Schema.String },
   ClearedSearch: {},
   ChangedZoom: { valueText: Schema.String },
+  ChangedShaderTarget: { target: Schema.String },
   StartedNodeDrag: {
     nodeId: Schema.String,
     x: Schema.Number,
@@ -144,9 +152,9 @@ export const Message = defineMessageUnion({
   CompletedImportFile: { text: Schema.String },
   CancelledImportFile: {},
   FailedImportFile: { reason: Schema.String },
-  RequestedCopyHlsl: {},
-  CompletedCopyHlsl: {},
-  FailedCopyHlsl: { reason: Schema.String },
+  RequestedCopyShader: {},
+  CompletedCopyShader: { target: Schema.String },
+  FailedCopyShader: { reason: Schema.String },
   RequestedPlay: {},
   DismissedPlay: {},
   ToggledLogPanel: {},

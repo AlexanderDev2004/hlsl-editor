@@ -1,10 +1,10 @@
-import { Option } from 'effect'
-import { Command, given, message, model, story } from 'foldkit/story'
+import { Option, Schema } from 'effect'
 import { describe, expect, test } from 'vitest'
 
 import { validate } from '@hlsl-editor/shader-compiler'
 
-import { PersistSettings } from './editor/commands'
+import { CopyShader, PersistGraph, PersistSettings } from './editor/commands'
+import { Command, given, message, model, story } from './editor/story-harness'
 import {
   Message,
   type Model,
@@ -16,6 +16,39 @@ import {
 } from './main'
 
 describe('editor update', () => {
+  test('RequestedPaletteAdd adds the chosen expression and selects it', () => {
+    story(
+      update,
+      given(seedModel()),
+      message(Message.RequestedPaletteAdd({ nodeType: 'Add', x: 40, y: 60 })),
+      Command.expectNone(),
+      model((m: Model) => {
+        expect(m.nodes).toHaveLength(5)
+        expect(m.nodes[4]?.type).toBe('Add')
+        expect(m.newNodeType).toBe('Add')
+        expect(m.selectedNodeIds).toEqual(['n5'])
+      }),
+    )
+  })
+
+  test('ChangedBottomTab switches the shader target and log panel', () => {
+    story(
+      update,
+      given(seedModel()),
+      message(Message.ChangedBottomTab({ tab: 'glsl' })),
+      Command.expectNone(),
+      model((m: Model) => {
+        expect(m.bottomTab).toBe('glsl')
+        expect(m.shaderTarget).toBe('glsl')
+      }),
+      message(Message.ChangedBottomTab({ tab: 'logs' })),
+      model((m: Model) => {
+        expect(m.bottomTab).toBe('logs')
+        expect(m.logPanelOpen).toBe(true)
+      }),
+    )
+  })
+
   test('RequestedAddNode adds a Float and selects it', () => {
     story(
       update,
@@ -97,6 +130,76 @@ describe('editor update', () => {
       Command.expectNone(),
       model((m: Model) => {
         expect(Option.isNone(m.play)).toBe(true)
+      }),
+    )
+  })
+
+  test('ChangedShaderTarget switches the generated language', () => {
+    story(
+      update,
+      given(seedModel()),
+      message(Message.ChangedShaderTarget({ target: 'glsl' })),
+      Command.expectNone(),
+      model((m: Model) => {
+        expect(m.shaderTarget).toBe('glsl')
+        expect(m.status).toBe('Shader target: GLSL.')
+      }),
+    )
+  })
+
+  test('ChangedShaderTarget ignores unknown languages', () => {
+    story(
+      update,
+      given(seedModel()),
+      message(Message.ChangedShaderTarget({ target: 'wgsl' })),
+      Command.expectNone(),
+      model((m: Model) => {
+        expect(m.shaderTarget).toBe('hlsl')
+      }),
+    )
+  })
+
+  test('RequestedSave writes edges in the shape the loader reads', () => {
+    story(
+      update,
+      given(seedModel()),
+      message(Message.RequestedSave()),
+      Command.expectArgs(PersistGraph, args => {
+        const SavedArgs = Schema.Struct({ json: Schema.String })
+        const SavedGraph = Schema.Struct({
+          edges: Schema.Array(
+            Schema.Struct({
+              source: Schema.Struct({ nodeId: Schema.String, port: Schema.String }),
+              target: Schema.Struct({ nodeId: Schema.String, port: Schema.String }),
+            }),
+          ),
+        })
+        const json = Schema.decodeUnknownSync(SavedArgs)(args).json
+        const raw: unknown = JSON.parse(json)
+        const saved = Schema.decodeUnknownSync(SavedGraph)(raw)
+        expect(saved.edges).toHaveLength(3)
+        expect(saved.edges[0]?.source).toEqual({ nodeId: 'n1', port: 'out' })
+        expect(saved.edges[0]?.target).toEqual({ nodeId: 'n3', port: 'a' })
+      }),
+      Command.resolve(PersistGraph, Message.CompletedPersistGraph()),
+      model((m: Model) => {
+        expect(m.logs[0]?.text).toBe('Saved to browser storage.')
+      }),
+    )
+  })
+
+  test('RequestedCopyShader copies the selected target', () => {
+    story(
+      update,
+      given({ ...seedModel(), shaderTarget: 'glsl' }),
+      message(Message.RequestedCopyShader()),
+      Command.expectHas(CopyShader),
+      Command.resolve(
+        CopyShader,
+        Message.CompletedCopyShader({ target: 'glsl' }),
+      ),
+      model((m: Model) => {
+        expect(m.logs[0]?.text).toBe('GLSL copied to clipboard.')
       }),
     )
   })
@@ -571,15 +674,15 @@ describe('editor update', () => {
       update,
       given(seedModel()),
       model((m: Model) => {
-        expect(m.minimapVisible).toBe(true)
-      }),
-      message(Message.ToggledMinimap()),
-      model((m: Model) => {
         expect(m.minimapVisible).toBe(false)
       }),
       message(Message.ToggledMinimap()),
       model((m: Model) => {
         expect(m.minimapVisible).toBe(true)
+      }),
+      message(Message.ToggledMinimap()),
+      model((m: Model) => {
+        expect(m.minimapVisible).toBe(false)
       }),
     )
   })
@@ -707,7 +810,7 @@ describe('editor update', () => {
   test('grouping with nothing selected reports it', () => {
     story(
       update,
-      given(seedModel()),
+      given({ ...seedModel(), selectedNodeIds: [] }),
       message(Message.PressedGroupSelection()),
       model((m: Model) => {
         expect(m.groups).toHaveLength(0)
@@ -903,6 +1006,7 @@ describe('editor update', () => {
         groups: [
           { id: 'g1', name: 'Pair', color: '#58a6ff', nodeIds: ['n1', 'n2'] },
         ],
+        selectedNodeIds: [],
         selectedGroupId: Option.some('g1'),
       }),
       message(Message.PressedDelete()),

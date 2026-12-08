@@ -2,7 +2,6 @@
 // is computed here from the Model; the Model itself stays minimal.
 
 import { Option } from 'effect'
-import { type Document, type Html, type HtmlBuilder } from 'foldkit/html'
 
 import { type Graph } from '@hlsl-editor/graph'
 import { evaluateNode, generate, validate } from '@hlsl-editor/shader-compiler'
@@ -53,7 +52,6 @@ import {
   type EditorEdge,
   type EditorNode,
   type Group,
-  type LogEntry,
   type Model,
   toDomainGraph,
 } from './model'
@@ -64,7 +62,6 @@ import {
   deriveNodeStatuses,
 } from './node-status'
 import { declarationOfUsage, isNamedRerouteLink, rerouteName } from './reroutes'
-import { defaultOnSearch, nodeLabel } from './search'
 import {
   SHORTCUT_CATEGORIES,
   SHORTCUT_COMMANDS,
@@ -74,6 +71,7 @@ import {
   bindingsEqual,
   formatShortcut,
 } from './shortcuts'
+import { type Document, type Html, type HtmlBuilder } from './legacy-html'
 
 function portPosition(
   node: EditorNode,
@@ -133,19 +131,20 @@ function pointerToWorld(
 }
 
 const TYPE_COLORS: Record<string, string> = {
-  float: '#58a6ff',
-  float2: '#3fb950',
-  float3: '#d29922',
-  float4: '#f778ba',
+  float: '#cfcfcf',
+  float2: '#68c674',
+  float3: '#d9bd55',
+  float4: '#d97a9e',
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
-  Input: '#38bdf8',
-  Math: '#34d399',
-  Vector: '#fbbf24',
-  Utility: '#a78bfa',
-  Texture: '#22d3ee',
-  Output: '#fb7185',
+  Input: '#cfcfcf',
+  Math: '#65bf72',
+  Vector: '#d9bd55',
+  Utility: '#9a9a9a',
+  Texture: '#d68d4b',
+  Output: '#d99a4e',
+  Scene: '#d9bd55',
 }
 
 function categoryColor(category: string): string {
@@ -232,9 +231,9 @@ function edgePath(x1: number, y1: number, x2: number, y2: number): string {
   return `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`
 }
 
-const HIGHLIGHT_COLOR = '#38bdf8'
+const HIGHLIGHT_COLOR = '#55a6f4'
 
-const NEUTRAL_WIRE = '#5b6572'
+const NEUTRAL_WIRE = '#4b4b4b'
 
 // Wires take the colour of the type that flows through them. Reroutes are
 // transparent to the compiler, so the colour resolves through them to the
@@ -309,7 +308,7 @@ function highlightedNodeIds(model: Model): ReadonlySet<string> {
 export const view = (model: Model, h: HtmlBuilder<Message>): Document => {
   const graph = toDomainGraph(model)
   const errors = validate(graph)
-  const result = generate(graph)
+  const result = generate(graph, model.shaderTarget)
   const errorNodes = new Set(
     errors.flatMap(e => (e.nodeId !== undefined ? [e.nodeId] : [])),
   )
@@ -319,300 +318,265 @@ export const view = (model: Model, h: HtmlBuilder<Message>): Document => {
   const nodeStatuses = deriveNodeStatuses(model, errorNodes)
 
   return {
-    title: `HLSL Editor — ${model.nodes.length} nodes`,
+    title: `HLSL = GLSL — ${model.nodes.length} nodes`,
     body: h.div(
-      [h.Class('h-screen flex flex-col bg-[#0a0c10] text-neutral-200 text-sm')],
+      [h.Class('ue-app')],
       [
-        headerView(model, h),
         h.div(
-          [h.Class('flex-1 flex min-h-0')],
+          [h.Class('ue-window')],
           [
-            canvasView(model, h, graph, errorPorts, nodeStatuses),
+            titlebarView(h),
+            toolbarView(model, h),
             h.div(
+              [h.Class('ue-main')],
               [
-                h.Class(
-                  'w-[380px] shrink-0 border-l border-[#1c2230] flex flex-col min-h-0 bg-[#0e1116]',
+                h.div(
+                  [h.Class('ue-left')],
+                  [viewportPanel(h), detailsPanel(model, h)],
+                ),
+                graphPanel(model, h, graph, errorPorts, nodeStatuses),
+                bottomPanel(model, h, result, errors),
+                paletteView(model, h),
+                h.div(
+                  [h.Class('mobile-fallback')],
+                  [
+                    h.div(
+                      [h.Class('mobile-preview')],
+                      [
+                        h.div([h.Class('material-sphere'), h.AriaLabel('Material preview sphere')]),
+                        h.div(
+                          [h.Class('mobile-copy')],
+                          [
+                            h.b([], ['M_ShaderGraph']),
+                            'Unreal-style material graph for the HLSL = GLSL editor.',
+                            h.span([], [`${model.nodes.length} nodes · ${model.edges.length} edges · fragment shader`]),
+                          ],
+                        ),
+                      ],
+                    ),
+                    h.div(
+                      [h.Class('mobile-nodes')],
+                      model.nodes.slice(0, 8).map(node =>
+                        h.span([], [isNodeType(node.type) ? NODE_REGISTRY[node.type].label : node.type]),
+                      ),
+                    ),
+                    h.div(
+                      [h.Class('mobile-note')],
+                      ['The full graph, Details, and Palette panels are laid out for desktop. Open this page on a wider screen to edit.'],
+                    ),
+                  ],
                 ),
               ],
-              [
-                inspectorView(model, h),
-                hlslView(model, h, result),
-                problemsView(model, h, errors),
-              ],
             ),
+            statusBarView(model, h),
           ],
         ),
-        statusView(model, h),
-        logPanelView(model, h),
         settingsView(model, h),
         colorPickerView(model, h),
-        playPreviewView(model, h),
       ],
     ),
   }
 }
 
-const HEADER_DIVIDER = 'h-5 w-px bg-[#1c2230] shrink-0'
+const UE_MENU_ITEMS = ['File', 'Edit', 'Asset', 'Window', 'Tools', 'Help'] as const
 
-function headerToolButton(
+const UE_PALETTE_CATEGORIES = [
+  'Input',
+  'Math',
+  'Vector',
+  'Texture',
+  'Scene',
+  'Utility',
+  'Output',
+] as const
+
+const SCENE_NODE_TYPES = new Set([
+  'NormalVector',
+  'MainLightDirection',
+  'Camera',
+])
+
+function ueIcon(
   h: HtmlBuilder<Message>,
-  label: string,
-  message: Message,
-  title?: string,
-): ReturnType<HtmlBuilder<Message>['button']> {
-  return h.button(
-    [
-      h.OnClick(message),
-      h.Class(
-        'px-2.5 py-1 rounded-md text-[12.5px] text-neutral-300 hover:text-neutral-100 hover:bg-neutral-800/80 border border-transparent transition-colors',
-      ),
-      ...(title === undefined ? [] : [h.Title(title)]),
-    ],
-    [label],
+  paths: ReadonlyArray<string>,
+  className = 'ue-icon',
+): Html {
+  return h.svg(
+    [h.ViewBox('0 0 24 24'), h.Class(className)],
+    paths.map(path => h.path([h.D(path)])),
   )
 }
 
-function headerView(
-  model: Model,
+function uePanelHead(
   h: HtmlBuilder<Message>,
-): ReturnType<HtmlBuilder<Message>['div']> {
+  title: string,
+  icon?: ReadonlyArray<string>,
+  meta?: string,
+): Html {
   return h.div(
+    [h.Class('ue-panel-head')],
     [
-      h.Class(
-        'h-14 shrink-0 flex items-center gap-3 px-4 border-b border-[#1c2230] bg-[#0e1116]',
+      icon === undefined ? h.empty : ueIcon(h, icon, 'head-icon'),
+      h.span([], [title]),
+      meta === undefined
+        ? h.empty
+        : h.span([h.Class('head-meta')], [meta]),
+      h.div([h.Class('head-tools')], [h.span([], ['×'])]),
+    ],
+  )
+}
+
+function ueTool(
+  h: HtmlBuilder<Message>,
+  label: string,
+  paths: ReadonlyArray<string>,
+  message?: Message,
+  extraClass = 'ue-tool',
+): Html {
+  return h.button(
+    [
+      ...(message === undefined ? [] : [h.OnClick(message)]),
+      h.Class(extraClass),
+    ],
+    [ueIcon(h, paths), h.span([], [label])],
+  )
+}
+
+function titlebarView(h: HtmlBuilder<Message>): Html {
+  return h.div(
+    [h.Class('ue-titlebar')],
+    [
+      h.div([h.Class('ue-app-mark')], [h.span([], ['GL'])]),
+      h.nav(
+        [h.Class('ue-menu'), h.AriaLabel('Editor menus')],
+        UE_MENU_ITEMS.map(item => h.button([], [item])),
+      ),
+      h.div(
+        [h.Class('ue-doc-wrap')],
+        [
+          h.div(
+            [h.Class('ue-doc')],
+            [
+              h.span([h.Class('doc-icon')]),
+              h.span([h.Class('doc-name')], ['M_ShaderGraph']),
+              h.button(
+                [h.Class('doc-close'), h.AriaLabel('Close document')],
+                ['×'],
+              ),
+            ],
+          ),
+        ],
+      ),
+      h.div(
+        [h.Class('ue-win-buttons')],
+        [
+          h.span([], ['−']),
+          h.span([], ['□']),
+          h.span([h.Class('close')], ['×']),
+        ],
       ),
     ],
+  )
+}
+
+function toolbarView(model: Model, h: HtmlBuilder<Message>): Html {
+  return h.div(
+    [h.Class('ue-toolbar')],
     [
-      h.span(
-        [h.Class('flex items-center gap-2.5 shrink-0')],
-        [
-          h.svg(
-            [h.Width('26'), h.Height('26'), h.ViewBox('0 0 26 26')],
-            [
-              h.defs(
-                [],
-                [
-                  h.linearGradient(
-                    [
-                      h.Id('brand-grad'),
-                      h.X1('0'),
-                      h.Y1('0'),
-                      h.X2('1'),
-                      h.Y2('1'),
-                    ],
-                    [
-                      h.stop([h.Offset('0'), h.StopColor('#38bdf8')]),
-                      h.stop([h.Offset('1'), h.StopColor('#6366f1')]),
-                    ],
-                  ),
-                ],
-              ),
-              h.rect([
-                h.X('1'),
-                h.Y('1'),
-                h.Width('24'),
-                h.Height('24'),
-                h.Rx('7'),
-                h.Fill('url(#brand-grad)'),
-              ]),
-              h.circle([
-                h.Cx('8.5'),
-                h.Cy('8.5'),
-                h.R('2.1'),
-                h.Fill('#f0f9ff'),
-              ]),
-              h.circle([
-                h.Cx('8.5'),
-                h.Cy('17.5'),
-                h.R('2.1'),
-                h.Fill('#f0f9ff'),
-              ]),
-              h.circle([
-                h.Cx('17.5'),
-                h.Cy('13'),
-                h.R('2.1'),
-                h.Fill('#f0f9ff'),
-              ]),
-              h.path([
-                h.D('M 8.5 8.5 L 17.5 13 M 8.5 17.5 L 17.5 13'),
-                h.Stroke('#f0f9ff'),
-                h.StrokeWidth('1.4'),
-                h.Fill('none'),
-              ]),
-            ],
-          ),
-          h.span(
-            [h.Class('leading-tight')],
-            [
-              h.span(
-                [h.Class('block text-[13.5px] font-semibold text-neutral-100')],
-                ['HLSL Editor'],
-              ),
-              h.span(
-                [
-                  h.Class(
-                    'block text-[9.5px] uppercase tracking-[0.18em] text-neutral-500',
-                  ),
-                ],
-                ['Shader graph'],
-              ),
-            ],
-          ),
-        ],
-      ),
-      h.div([h.Class(HEADER_DIVIDER)]),
-      searchView(model, h),
+      ueTool(h, 'Save', ['M4 3h12l4 4v14H4z', 'M8 3v6h8V3', 'M8 21v-7h8v7'], Message.RequestedSave()),
+      ueTool(h, 'Browse', ['M3 6h7l2 2h9v11H3z'], Message.RequestedImport()),
+      ueTool(h, 'Apply', ['M12 3a9 9 0 1 0 9 9', 'm8 12 2.5 2.5L16 9'], Message.RequestedPlay()),
+      ueTool(h, 'Search', ['M15.5 15.5 21 21', 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Z'], Message.ClearedSearch()),
+      h.span([h.Class('ue-tool sep')]),
+      ueTool(h, 'Home', ['m4 11 8-7 8 7', 'M6 10v10h12V10'], Message.ResetView(), 'ue-tool optional'),
+      ueTool(h, 'Hierarchy', ['M9 3h6v5H9z', 'M3 16h6v5H3z', 'M15 16h6v5h-6z', 'M12 8v4M6 16v-2h12v2'], Message.ToggledMinimap(), 'ue-tool optional'),
+      ueTool(h, 'Live Update', ['M20 7v5h-5', 'M19 12a7 7 0 1 0-2 5'], Message.ToggledSimulateLoading(), 'ue-tool optional'),
+      ueTool(h, 'Clean Graph', ['m4 20 5-5', 'm9 15 7-9 3 3-9 7z', 'm5 16 3 3'], undefined, 'ue-tool optional disabled'),
+      ueTool(h, 'Preview State', ['M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12Z', 'M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z'], Message.RequestedPlay(), 'ue-tool optional'),
+      ueTool(h, 'Stats', ['M4 20V4', 'M4 20h16', 'M7 17v-5h3v5z', 'M12 17V9h3v8z', 'M17 17V6h3v11z'], Message.ChangedBottomTab({ tab: 'stats' }), 'ue-tool optional'),
+      ueTool(h, 'Platform Stats', ['M3 4h18v12H3z', 'M8 20h8M12 16v4'], Message.ChangedBottomTab({ tab: 'logs' }), 'ue-tool optional'),
+      h.span([h.Class('push')]),
       h.div(
+        [h.Class('ue-target')],
         [
-          h.Class(
-            'flex items-stretch rounded-lg overflow-hidden border border-[#232a36] bg-[#12151c] shrink-0',
-          ),
-        ],
-        [
-          h.select(
-            [
-              h.OnChange(value =>
-                Message.ChangedNewNodeType({ nodeType: value }),
-              ),
-              h.Value(model.newNodeType),
-              h.Class(
-                'bg-[#12151c] text-neutral-300 text-[12.5px] px-2.5 py-1.5 outline-none cursor-pointer',
-              ),
-              h.AriaLabel('Node type to add'),
-            ],
-            PALETTE_TYPES.map(t =>
-              h.option(
-                [h.Value(t)],
-                [isNodeType(t) ? NODE_REGISTRY[t].label : t],
+          h.span([h.Class('ue-target-label')], ['Target']),
+          h.div(
+            [h.Class('ue-seg'), h.AriaLabel('Shader target')],
+            (['hlsl', 'glsl'] as const).map(target =>
+              h.button(
+                [
+                  h.OnClick(Message.ChangedShaderTarget({ target })),
+                  h.AriaPressed(model.shaderTarget === target ? 'true' : 'false'),
+                  h.AriaLabel(`${target === 'hlsl' ? 'HLSL' : 'GLSL'} target`),
+                ],
+                [target === 'hlsl' ? 'HLSL' : 'GLSL'],
               ),
             ),
           ),
-          h.div([h.Class('w-px bg-[#232a36]')]),
-          h.button(
-            [
-              h.OnClick(
-                Message.RequestedAddNode({
-                  x: Math.round(
-                    model.viewport.x +
-                      BASE_W / model.viewport.zoom / 2 -
-                      NODE_W / 2 +
-                      ((model.nextNode * 37) % 160),
-                  ),
-                  y: Math.round(
-                    model.viewport.y +
-                      BASE_H / model.viewport.zoom / 2 -
-                      60 +
-                      ((model.nextNode * 53) % 160),
-                  ),
-                }),
-              ),
-              h.Class(
-                'bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 px-3 py-1.5 text-[12.5px] font-medium transition-colors',
-              ),
-            ],
-            ['Add node'],
+          h.span(
+            [h.Class('ue-target-state')],
+            [model.shaderTarget === 'hlsl' ? 'Fragment · SM 6.0' : 'Fragment · GLSL ES 3.0'],
           ),
         ],
       ),
-      h.div(
-        [h.Class('flex items-center gap-0.5 ml-auto shrink-0')],
+      ueTool(h, 'Play', ['M8 5v14l11-7z'], Message.RequestedPlay(), 'ue-tool primary'),
+      h.button(
         [
-          headerToolButton(
-            h,
-            'New',
-            Message.RequestedNew(),
-            'Start an empty graph',
-          ),
-          headerToolButton(
-            h,
-            'Save',
-            Message.RequestedSave(),
-            'Save to browser storage',
-          ),
-          headerToolButton(
-            h,
-            'Export',
-            Message.RequestedExport(),
-            'Download graph as JSON',
-          ),
-          headerToolButton(
-            h,
-            'Import',
-            Message.RequestedImport(),
-            'Load graph from JSON',
-          ),
-          h.button(
+          h.OnClick(Message.OpenedSettings()),
+          h.Class('ue-tool'),
+          h.AriaLabel('Settings'),
+          h.Title('Editor settings'),
+        ],
+        [ueIcon(h, ['M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1'])],
+      ),
+    ],
+  )
+}
+
+function viewportPanel(h: HtmlBuilder<Message>): Html {
+  return h.section(
+    [h.Class('ue-panel viewport-panel')],
+    [
+      uePanelHead(h, 'Viewport', ['M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12Z', 'M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z']),
+      h.div(
+        [h.Class('ue-panel-body')],
+        [
+          h.div(
+            [h.Class('viewport-toolbar')],
             [
-              h.OnClick(Message.RequestedPlay()),
-              h.Class(
-                'px-3 py-1 rounded-md text-[12.5px] font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition-colors',
-              ),
-              h.AriaLabel('Play'),
-              h.Title('Run the graph and preview its output color'),
-            ],
-            ['▶ Play'],
-          ),
-          h.div([h.Class(HEADER_DIVIDER)]),
-          h.button(
-            [
-              h.OnClick(Message.ToggledLogPanel()),
-              h.Class(
-                'px-2.5 py-1 rounded-md text-[12.5px] transition-colors border ' +
-                  (model.logPanelOpen
-                    ? 'text-sky-300 bg-sky-500/10 border-sky-500/30'
-                    : 'text-neutral-300 border-transparent hover:text-neutral-100 hover:bg-neutral-800/80'),
-              ),
-              h.AriaLabel('Toggle log panel'),
-              h.Title('Show or hide the log panel'),
-            ],
-            ['Log'],
-          ),
-          h.div([h.Class(HEADER_DIVIDER)]),
-          headerToolButton(
-            h,
-            'Delete',
-            Message.RequestedDeleteSelection(),
-            'Delete selection (Del)',
-          ),
-          headerToolButton(
-            h,
-            'Group',
-            Message.PressedGroupSelection(),
-            'Group selected nodes (Ctrl/Cmd+G)',
-          ),
-          headerToolButton(
-            h,
-            'Ungroup',
-            Message.PressedUngroupSelection(),
-            'Ungroup selected group (Ctrl/Cmd+Shift+G)',
-          ),
-          headerToolButton(
-            h,
-            'Collapse',
-            Message.CollapsedSelection(),
-            'Collapse selected nodes into a container',
-          ),
-          h.div([h.Class(HEADER_DIVIDER)]),
-          h.span(
-            [
-              h.Class(
-                'text-[11.5px] text-neutral-400 bg-[#12151c] border border-[#232a36] rounded-full px-3 py-1 tabular-nums shrink-0',
-              ),
-            ],
-            [
-              `${model.nodes.length} node${model.nodes.length === 1 ? '' : 's'} · ${model.edges.length} edge${model.edges.length === 1 ? '' : 's'}`,
+              h.button([h.Class('vp-btn')], ['Perspective ', h.span([h.Class('chev')], ['▾'])]),
+              h.button([h.Class('vp-btn')], ['Lit ', h.span([h.Class('chev')], ['▾'])]),
+              h.button([h.Class('vp-btn')], ['Show ', h.span([h.Class('chev')], ['▾'])]),
+              h.span([h.Class('vp-spacer')]),
+              h.button([h.Class('vp-btn'), h.AriaLabel('Viewport options')], ['⋯']),
             ],
           ),
-          h.button(
+          h.div([h.Class('viewport-label')], ['Preview Mesh: Sphere']),
+          h.div(
+            [h.Class('viewport-stage')],
             [
-              h.OnClick(Message.OpenedSettings()),
-              h.Class(
-                'ml-1 px-2 py-1 rounded-md text-[15px] text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800/80 border border-transparent transition-colors leading-none',
-              ),
-              h.AriaLabel('Settings'),
-              h.Title('Keyboard shortcuts and settings'),
+              h.div([
+                h.Class('material-sphere'),
+                h.AriaLabel('Material preview sphere'),
+              ]),
             ],
-            ['⚙'],
+          ),
+          h.div([h.Class('viewport-floor')]),
+          h.svg(
+            [h.ViewBox('0 0 53 48'), h.Class('axis-gizmo')],
+            [
+              h.path([h.D('M26 27V7'), h.Stroke('#d95a5a'), h.StrokeWidth('1.4')]),
+              h.path([h.D('M26 27 47 38'), h.Stroke('#62c46b'), h.StrokeWidth('1.4')]),
+              h.path([h.D('M26 27 6 38'), h.Stroke('#5b9ee8'), h.StrokeWidth('1.4')]),
+              h.circle([h.Cx('26'), h.Cy('27'), h.R('2'), h.Fill('#ddd')]),
+              h.text([h.X('27'), h.Y('6'), h.Fill('#e07a7a'), h.FontSize('7')], ['X']),
+              h.text([h.X('47'), h.Y('42'), h.Fill('#7bd084'), h.FontSize('7')], ['Y']),
+              h.text([h.X('1'), h.Y('42'), h.Fill('#79b2ef'), h.FontSize('7')], ['Z']),
+            ],
+          ),
+          h.div(
+            [h.Class('viewport-icons')],
+            [h.span([], ['◉']), h.span([], ['▦']), h.span([], ['◎']), h.span([], ['▣'])],
           ),
         ],
       ),
@@ -620,9 +584,501 @@ function headerView(
   )
 }
 
-// Play runs the graph numerically and previews the Fragment Output color.
-// The swatch clamps to [0,1] like an 8-bit UNORM render target, while the
-// raw components stay printed so out-of-range results remain visible.
+function materialSection(model: Model, h: HtmlBuilder<Message>): Html {
+  const target = model.shaderTarget === 'hlsl' ? 'HLSL · SM 6.0' : 'GLSL · ES 3.0'
+  const row = (label: string, value: string): Html =>
+    h.div(
+      [h.Class('detail-row')],
+      [h.label([], [label]), h.div([h.Class('value')], [value])],
+    )
+  return h.div(
+    [h.Class('detail-section')],
+    [
+      h.div(
+        [h.Class('detail-section-head')],
+        [
+          h.span([h.Class('chev')], ['▾']),
+          'Material',
+          h.span([h.Class('badge')], ['M_ShaderGraph']),
+        ],
+      ),
+      h.div(
+        [h.Class('detail-rows')],
+        [
+          row('Domain', 'Surface'),
+          row('Blend Mode', 'Opaque'),
+          row('Shading', 'Default Lit'),
+          row('Target', target),
+          row('Output', 'float4 · SV_Target'),
+        ],
+      ),
+    ],
+  )
+}
+
+function selectedInspectorView(
+  model: Model,
+  h: HtmlBuilder<Message>,
+): Html {
+  const selectedGroup = model.groups.find(
+    group => group.id === Option.getOrNull(model.selectedGroupId),
+  )
+  if (selectedGroup !== undefined) {
+    return groupInspector(h, selectedGroup)
+  }
+  const selectedCollapsed = model.collapsed.find(
+    entry => entry.id === Option.getOrNull(model.selectedCollapsedId),
+  )
+  if (selectedCollapsed !== undefined) {
+    return collapsedInspector(h, selectedCollapsed)
+  }
+  const selected = model.nodes.find(n => n.id === model.selectedNodeIds[0])
+  if (selected === undefined) {
+    return h.div(
+      [h.Class('detail-empty')],
+      ['Select a node in the graph to edit its values.'],
+    )
+  }
+  return isRerouteType(selected.type)
+    ? rerouteInspector(h, model, selected)
+    : inspectorFor(h, selected)
+}
+
+function selectedNodeBadge(model: Model, h: HtmlBuilder<Message>): Html {
+  const selected =
+    model.nodes.find(n => n.id === model.selectedNodeIds[0]) ??
+    model.groups.find(g => g.id === Option.getOrNull(model.selectedGroupId))
+  if (selected === undefined) {
+    return h.empty
+  }
+  return h.span([h.Class('badge')], [
+    'type' in selected ? selected.type : 'Group',
+  ])
+}
+
+function detailsPanel(model: Model, h: HtmlBuilder<Message>): Html {
+  return h.section(
+    [h.Class('ue-panel details-panel ue-details-app')],
+    [
+      uePanelHead(h, 'Details'),
+      h.div(
+        [h.Class('ue-panel-body ue-scroll')],
+        [
+          materialSection(model, h),
+          h.div(
+            [h.Class('detail-section')],
+            [
+              h.div(
+                [h.Class('ue-selected-head')],
+                ['Selected node', selectedNodeBadge(model, h)],
+              ),
+              h.div([h.Class('ue-selected-body')], [selectedInspectorView(model, h)]),
+            ],
+          ),
+        ],
+      ),
+    ],
+  )
+}
+
+function graphPanel(
+  model: Model,
+  h: HtmlBuilder<Message>,
+  graph: Graph,
+  errorPorts: Set<string>,
+  nodeStatuses: ReadonlyMap<string, NodeStatus>,
+): Html {
+  return h.section(
+    [h.Class('ue-panel graph-panel')],
+    [
+      h.div(
+        [h.Class('graph-head')],
+        [
+          h.span([h.Class('back')], ['←']),
+          h.span([], ['M_ShaderGraph']),
+          h.span([h.Class('crumb-sep')], ['›']),
+          h.span([h.Class('crumb-current')], ['Material Graph']),
+          h.div(
+            [h.Class('head-tools')],
+            [
+              h.span([h.Class('pill')], [model.shaderTarget === 'hlsl' ? 'HLSL' : 'GLSL']),
+              h.span([h.Class('pill')], [`${model.nodes.length} / ${model.edges.length}`]),
+              h.button(
+                [
+                  h.OnClick(Message.ToggledMinimap()),
+                  h.Class('head-button'),
+                  h.AriaLabel(model.minimapVisible ? 'Hide minimap' : 'Show minimap'),
+                ],
+                ['Minimap'],
+              ),
+              h.span([], ['⋯']),
+            ],
+          ),
+        ],
+      ),
+      canvasView(model, h, graph, errorPorts, nodeStatuses),
+    ],
+  )
+}
+
+function paletteCategoryFor(type: string): string {
+  return SCENE_NODE_TYPES.has(type)
+    ? 'Scene'
+    : isNodeType(type)
+      ? NODE_REGISTRY[type].category
+      : 'Utility'
+}
+
+function paletteBadge(type: string): string {
+  if (type === 'Add') return '+'
+  if (type === 'Subtract') return '−'
+  if (type === 'Multiply') return '×'
+  if (type === 'Divide') return '÷'
+  if (type === 'DotProduct') return 'dot'
+  if (type === 'Split') return 'xyz'
+  if (type === 'Combine') return 'vec'
+  if (type === 'Reroute') return 'wire'
+  if (type === 'Preview') return 'eye'
+  if (type === 'FragmentOutput') return 'frag'
+  if (type === 'SampleTexture2D' || type === 'SampleCubemap') return 'tex'
+  if (type === 'Camera') return 'cam'
+  if (!isNodeType(type)) return ''
+  const out = NODE_REGISTRY[type].outputs[0]?.valueType ?? 'float'
+  return out.replace('float', '') || '1'
+}
+
+function paletteView(model: Model, h: HtmlBuilder<Message>): Html {
+  const query = model.searchText.trim().toLowerCase()
+  const category = model.paletteCategory
+  const filtered = PALETTE_TYPES.filter(type => {
+    const cat = paletteCategoryFor(type)
+    if (category !== 'all' && cat !== category) {
+      return false
+    }
+    if (query === '') {
+      return true
+    }
+    const def = NODE_REGISTRY[type]
+    return (
+      def.label.toLowerCase().includes(query) ||
+      type.toLowerCase().includes(query)
+    )
+  })
+  const addPosition = () => ({
+    x: Math.round(
+      model.viewport.x +
+        BASE_W / model.viewport.zoom / 2 -
+        NODE_W / 2 +
+        ((model.nextNode * 37) % 160),
+    ),
+    y: Math.round(
+      model.viewport.y +
+        BASE_H / model.viewport.zoom / 2 -
+        60 +
+        ((model.nextNode * 53) % 160),
+    ),
+  })
+  return h.aside(
+    [h.Class('ue-panel palette-panel')],
+    [
+      uePanelHead(h, 'Palette', ['M15.5 15.5 21 21', 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Z']),
+      h.div(
+        [h.Class('palette-search')],
+        [
+          h.input([
+            h.Type('search'),
+            h.Value(model.searchText),
+            h.Placeholder('Search material expressions'),
+            h.OnInput(text => Message.ChangedSearch({ text })),
+            h.AriaLabel('Search palette'),
+          ]),
+        ],
+      ),
+      h.div(
+        [h.Class('palette-filter')],
+        [
+          h.span([], ['Category']),
+          h.select(
+            [
+              h.Value(model.paletteCategory),
+              h.OnChange(value => Message.ChangedPaletteCategory({ category: value })),
+              h.AriaLabel('Palette category'),
+            ],
+            [
+              h.option([h.Value('all')], ['All']),
+              ...UE_PALETTE_CATEGORIES.map(cat =>
+                h.option([h.Value(cat)], [cat]),
+              ),
+            ],
+          ),
+        ],
+      ),
+      h.div(
+        [h.Class('palette-tree ue-scroll')],
+        filtered.length === 0
+          ? [h.div([h.Class('palette-empty')], ['No matching expressions.'])]
+          : UE_PALETTE_CATEGORIES.flatMap(cat => {
+              const types = filtered.filter(type => paletteCategoryFor(type) === cat)
+              if (types.length === 0) {
+                return []
+              }
+              return [
+                h.div(
+                  [h.Class('palette-cat')],
+                  [
+                    h.span([h.Class('chev')], ['▾']),
+                    cat,
+                    h.span([h.Class('count')], [String(types.length)]),
+                  ],
+                ),
+                h.div(
+                  [h.Class('palette-items')],
+                  types.map(type =>
+                    h.button(
+                      [
+                        h.OnClick(
+                          Message.RequestedPaletteAdd({
+                            nodeType: type,
+                            ...addPosition(),
+                          }),
+                        ),
+                        h.Class(
+                          `palette-item${model.newNodeType === type ? ' active' : ''}`,
+                        ),
+                        h.AriaLabel(`Add ${NODE_REGISTRY[type].label}`),
+                      ],
+                      [
+                        h.span([
+                          h.Class(
+                            `ico ${cat === 'Math' ? 'math' : cat === 'Vector' ? 'vec' : cat === 'Texture' ? 'tex' : cat === 'Scene' ? 'scene' : cat === 'Output' ? 'out' : ''}`,
+                          ),
+                        ]),
+                        NODE_REGISTRY[type].label,
+                        h.span([h.Class('type-badge')], [paletteBadge(type)]),
+                      ],
+                    ),
+                  ),
+                ),
+              ]
+            }),
+      ),
+      h.div(
+        [h.Class('palette-footer')],
+        ['Click an expression to add it to the graph.'],
+      ),
+    ],
+  )
+}
+
+function bottomStatsView(
+  model: Model,
+  h: HtmlBuilder<Message>,
+  result: ReturnType<typeof generate>,
+): Html {
+  const constants = model.nodes.filter(node =>
+    ['Float', 'Float2', 'Float3', 'Float4'].includes(node.type),
+  ).length
+  const errors = result.ok ? 0 : result.errors.length
+  const generated = result.ok ? `${result.code.length} B` : '—'
+  return h.div(
+    [h.Class('stats-cols')],
+    [
+      h.ul(
+        [h.Class('stats-list')],
+        [
+          h.li([], [h.b([], [`${model.nodes.length}`]), 'nodes']),
+          h.li([], [h.b([], [`${model.edges.length}`]), 'edges']),
+          h.li([], [h.b([], [`${constants}`]), 'constants']),
+          h.li([], [h.span([h.Class(errors === 0 ? 'ok' : 'warn')], [errors === 0 ? '✓' : '!']), h.b([], [`${errors}`]), 'errors']),
+          h.li([], [h.b([], [model.shaderTarget.toUpperCase()]), 'target']),
+          h.li([], [h.b([], [String(model.logs.length)]), 'log entries']),
+        ],
+      ),
+      h.div(
+        [h.Class('stat-kv')],
+        [
+          h.span([], ['Material domain']), h.b([], ['Surface']),
+          h.span([], ['Entry point']), h.b([], [model.shaderTarget === 'hlsl' ? 'main() : SV_Target' : 'void main()']),
+          h.span([], ['Output variable']), h.b([], [model.shaderTarget === 'hlsl' ? 'return _n' : 'fragColor']),
+          h.span([], ['Generated size']), h.b([], [generated]),
+          h.span([], ['Graph status']), h.b([], [model.status === '' ? 'Ready' : model.status]),
+        ],
+      ),
+    ],
+  )
+}
+
+function bottomCodeView(
+  model: Model,
+  h: HtmlBuilder<Message>,
+  result: ReturnType<typeof generate>,
+): Html {
+  const label = model.shaderTarget === 'hlsl' ? 'HLSL' : 'GLSL'
+  const filename = model.shaderTarget === 'hlsl' ? 'fragment.hlsl' : 'fragment.glsl'
+  if (!result.ok) {
+    return h.div(
+      [h.Class('problems-empty')],
+      [h.span([h.Class('warn')], ['!']), 'Graph is invalid. Fix the problems below.'],
+    )
+  }
+  return h.div(
+    [h.Class('bottom-code')],
+    [
+      h.div(
+        [h.Class('code-head')],
+        [
+          h.span([h.Class('lang')], [label]),
+          h.span([], [filename]),
+          h.button(
+            [
+              h.OnClick(Message.RequestedCopyShader()),
+              h.AriaLabel(`Copy ${label}`),
+              h.Title(`Copy generated ${label}`),
+            ],
+            ['Copy'],
+          ),
+        ],
+      ),
+      h.pre([], [result.code]),
+    ],
+  )
+}
+
+function bottomProblemsView(
+  h: HtmlBuilder<Message>,
+  errors: ReturnType<typeof validate>,
+): Html {
+  if (errors.length === 0) {
+    return h.div(
+      [h.Class('problems-empty')],
+      [h.span([h.Class('ok')], ['✓']), 'No problems.'],
+    )
+  }
+  return h.div(
+    [h.Class('flex flex-col gap-1')],
+    errors.map(error =>
+      h.div(
+        [h.Class('problem-row')],
+        [
+          h.span([h.Class('code')], [error.code]),
+          h.span([], [error.message]),
+          error.nodeId === undefined
+            ? h.empty
+            : h.button(
+                [
+                  h.OnClick(Message.SelectedNode({ nodeId: error.nodeId })),
+                  h.Class('goto'),
+                ],
+                [error.nodeId],
+              ),
+        ],
+      ),
+    ),
+  )
+}
+
+function bottomLogsView(model: Model, h: HtmlBuilder<Message>): Html {
+  return h.div(
+    [h.Class('flex flex-col gap-0.5')],
+    [
+      h.div(
+        [h.Class('code-head')],
+        [
+          h.span([h.Class('lang')], ['LOG']),
+          h.span([], [`${model.logs.length} entries`]),
+          h.button(
+            [
+              h.OnClick(Message.PressedClearLogs()),
+              h.AriaLabel('Clear log panel'),
+            ],
+            ['Clear'],
+          ),
+        ],
+      ),
+      ...(model.logs.length === 0
+        ? [h.div([h.Class('log-empty')], ['No entries yet. Connect nodes or edit the graph.'])]
+        : model.logs.map(entry =>
+            h.div(
+              [h.Class('log-row')],
+              [
+                h.span([h.Class(`level ${entry.level}`)], [entry.level]),
+                h.span([], [entry.text]),
+              ],
+            ),
+          )),
+    ],
+  )
+}
+
+function bottomPanel(
+  model: Model,
+  h: HtmlBuilder<Message>,
+  result: ReturnType<typeof generate>,
+  errors: ReturnType<typeof validate>,
+): Html {
+  const tabs: ReadonlyArray<readonly [Model['bottomTab'], string]> = [
+    ['stats', 'Stats'],
+    ['hlsl', 'HLSL'],
+    ['glsl', 'GLSL'],
+    ['problems', 'Problems'],
+    ['logs', 'Log'],
+  ]
+  const content =
+    model.bottomTab === 'stats'
+      ? bottomStatsView(model, h, result)
+      : model.bottomTab === 'problems'
+        ? bottomProblemsView(h, errors)
+        : model.bottomTab === 'logs'
+          ? bottomLogsView(model, h)
+          : bottomCodeView(model, h, result)
+  return h.section(
+    [h.Class('ue-bottom')],
+    [
+      h.div(
+        [h.Class('bottom-tabs'), h.AriaLabel('Editor panels')],
+        [
+          tabs.map(([tab, label]) =>
+            h.button(
+              [
+                h.OnClick(Message.ChangedBottomTab({ tab })),
+                h.AriaPressed(model.bottomTab === tab ? 'true' : 'false'),
+              ],
+              [label],
+            ),
+          ),
+          h.span([h.Class('tab-spacer')]),
+          h.button(
+            [
+              h.OnClick(Message.ChangedBottomTab({ tab: 'hlsl' })),
+              h.Class('tab-close'),
+              h.AriaLabel('Close panel'),
+            ],
+            ['×'],
+          ),
+        ],
+      ),
+      h.div([h.Class('bottom-body ue-scroll')], [content]),
+    ],
+  )
+}
+
+function statusBarView(model: Model, h: HtmlBuilder<Message>): Html {
+  const pending = model.pending.active
+    ? `Connecting from ${model.pending.fromNodeId}.${model.pending.fromPort} — click an input port (Esc cancels).`
+    : model.status
+  return h.div(
+    [h.Class('ue-statusbar')],
+    [
+      h.span([h.Class(`status-dot${model.pending.active ? ' pending' : ''}`)]),
+      h.span([], [pending === '' ? 'Ready.' : pending]),
+      h.span(
+        [h.Class('status-shortcuts')],
+        ['Del delete · Ctrl+G group · Ctrl+C/V copy · right-click canvas to add'],
+      ),
+    ],
+  )
+}
+
 function playPreviewView(model: Model, h: HtmlBuilder<Message>): Html {
   const play = Option.getOrNull(model.play)
   if (play === null) {
@@ -641,241 +1097,50 @@ function playPreviewView(model: Model, h: HtmlBuilder<Message>): Html {
         : Number.isNaN(v)
           ? 'NaN'
           : '-∞'
-  const rows: Array<readonly [string, number]> = [
-    ['R', r],
-    ['G', g],
-    ['B', b],
-    ['A', a],
-  ]
   return h.div(
-    [h.Class('fixed inset-0 z-40 flex items-center justify-center')],
+    [h.Class('ue-play-pop')],
     [
-      h.div([
-        h.Class('absolute inset-0 bg-black/70 backdrop-blur-sm'),
-        h.OnClick(Message.DismissedPlay()),
-      ]),
       h.div(
+        [h.Class('ue-play-head')],
         [
-          h.Class(
-            'relative w-[320px] flex flex-col gap-3 bg-[#0e1116] border border-[#232a36] rounded-2xl shadow-2xl shadow-black/60 p-4',
+          h.span([], ['▶ Play preview']),
+          h.button(
+            [
+              h.OnClick(Message.DismissedPlay()),
+              h.AriaLabel('Close play preview'),
+              h.Title('Close (Esc)'),
+            ],
+            ['×'],
           ),
         ],
+      ),
+      h.div(
+        [h.Class('play-checker ue-play-swatch')],
         [
-          h.div(
-            [h.Class('flex items-baseline gap-2')],
-            [
-              h.span(
-                [h.Class('text-[13.5px] font-semibold text-neutral-100')],
-                ['▶ Play preview'],
-              ),
-              h.span(
-                [h.Class('text-[11px] text-neutral-500')],
-                ['SV_Target output'],
-              ),
-              h.button(
-                [
-                  h.OnClick(Message.DismissedPlay()),
-                  h.Class(
-                    'ml-auto text-neutral-500 hover:text-neutral-100 hover:bg-neutral-800/80 rounded-md w-6 h-6 leading-none transition-colors',
-                  ),
-                  h.AriaLabel('Close play preview'),
-                  h.Title('Close (Esc)'),
-                ],
-                ['✕'],
-              ),
-            ],
-          ),
-          h.div(
-            [
-              h.Class(
-                'play-checker rounded-xl border border-[#1c2230] overflow-hidden',
-              ),
-            ],
-            [
-              h.div([
-                h.Class('h-36 w-full'),
-                h.Style({
-                  backgroundColor: `rgba(${byte(r)}, ${byte(g)}, ${byte(b)}, ${clamp01(a)})`,
-                }),
-              ]),
-            ],
-          ),
-          h.div(
-            [h.Class('flex flex-col gap-1 font-mono text-[11.5px]')],
-            [
-              ...rows.map(([label, value]) =>
-                h.div(
-                  [h.Class('flex items-center gap-2')],
-                  [
-                    h.span(
-                      [h.Class('w-4 text-neutral-500 font-sans')],
-                      [label],
-                    ),
-                    h.span([h.Class('text-neutral-200')], [raw(value)]),
-                    h.span(
-                      [h.Class('ml-auto text-neutral-500')],
-                      [`→ ${byte(value)}`],
-                    ),
-                  ],
-                ),
-              ),
-              h.div(
-                [h.Class('flex items-center gap-2 mt-1')],
-                [
-                  h.span([h.Class('w-4 text-neutral-500 font-sans')], ['HEX']),
-                  h.span([h.Class('text-emerald-300')], [hex]),
-                ],
-              ),
-            ],
-          ),
-          h.div(
-            [h.Class('text-[10.5px] text-neutral-500 leading-snug')],
-            [
-              'Raw float4 from the graph. The swatch clamps to [0,1] like an 8-bit UNORM render target.',
-            ],
-          ),
+          h.div([
+            h.Class('h-full w-full'),
+            h.Style({
+              backgroundColor: `rgba(${byte(r)}, ${byte(g)}, ${byte(b)}, ${clamp01(a)})`,
+            }),
+          ]),
+        ],
+      ),
+      h.div(
+        [h.Class('ue-play-values')],
+        [
+          h.span([], ['RGBA ']),
+          h.b([], [`${raw(r)}, ${raw(g)}, ${raw(b)}, ${raw(a)}`]),
+          h.br([]),
+          h.span([], ['HEX ']),
+          h.b([], [hex]),
+          h.br([]),
+          h.span([], [`Target ${model.shaderTarget.toUpperCase()} · CPU preview`]),
         ],
       ),
     ],
   )
 }
 
-// Session console: every connection attempt, edit, persistence action, and
-// Play run lands here with a level. Newest first so the latest event is
-// always visible without scrolling.
-const LOG_LEVEL_STYLE: Record<LogEntry['level'], string> = {
-  error: 'text-red-300',
-  warning: 'text-amber-300',
-  success: 'text-emerald-300',
-  info: 'text-neutral-200',
-  system: 'text-violet-300',
-}
-
-const LOG_LEVEL_DOT: Record<LogEntry['level'], string> = {
-  error: 'bg-red-400',
-  warning: 'bg-amber-300',
-  success: 'bg-emerald-400',
-  info: 'bg-neutral-500',
-  system: 'bg-violet-400',
-}
-
-function logPanelView(model: Model, h: HtmlBuilder<Message>): Html {
-  if (!model.logPanelOpen) {
-    return h.empty
-  }
-  const counts = (['error', 'warning'] as const)
-    .map(level => ({
-      level,
-      n: model.logs.filter(entry => entry.level === level).length,
-    }))
-    .filter(({ n }) => n > 0)
-    .map(({ level, n }) =>
-      h.span(
-        [
-          h.Class(
-            (level === 'error'
-              ? 'text-red-300 bg-red-500/10 border-red-500/30'
-              : 'text-amber-300 bg-amber-500/10 border-amber-500/30') +
-              ' text-[10px] border rounded-full px-1.5 py-px font-sans',
-          ),
-        ],
-        [`${n} ${level}${n === 1 ? '' : 's'}`],
-      ),
-    )
-  return h.div(
-    [
-      h.Class(
-        'log-panel shrink-0 h-[150px] flex flex-col border-t border-[#1c2230] bg-[#0a0c10]',
-      ),
-    ],
-    [
-      h.div(
-        [
-          h.Class(
-            'flex items-center gap-2 px-4 py-1.5 border-b border-[#161c26]',
-          ),
-        ],
-        [
-          h.span(
-            [
-              h.Class(
-                'text-[10.5px] font-semibold uppercase tracking-[0.14em] text-neutral-500',
-              ),
-            ],
-            ['Log'],
-          ),
-          ...counts,
-          h.button(
-            [
-              h.OnClick(Message.PressedClearLogs()),
-              h.Class(
-                'ml-auto text-[11px] text-neutral-500 hover:text-neutral-100 hover:bg-neutral-800/80 rounded-md px-2 py-0.5 transition-colors',
-              ),
-              h.AriaLabel('Clear log panel'),
-              h.Title('Clear all log entries'),
-            ],
-            ['Clear'],
-          ),
-          h.button(
-            [
-              h.OnClick(Message.ToggledLogPanel()),
-              h.Class(
-                'text-neutral-500 hover:text-neutral-100 hover:bg-neutral-800/80 rounded-md w-5 h-5 leading-none transition-colors',
-              ),
-              h.AriaLabel('Close log panel'),
-              h.Title('Hide the log panel'),
-            ],
-            ['✕'],
-          ),
-        ],
-      ),
-      h.div(
-        [h.Class('flex-1 overflow-y-auto px-4 py-1.5 flex flex-col gap-0.5')],
-        [
-          model.logs.length === 0
-            ? h.div(
-                [h.Class('text-[11.5px] text-neutral-600 font-mono')],
-                ['No entries yet. Connect nodes or edit the graph.'],
-              )
-            : h.empty,
-          ...model.logs.map(entry =>
-            h.div(
-              [h.Class('flex items-start gap-2 font-mono text-[11.5px]')],
-              [
-                h.span([
-                  h.Class(
-                    `mt-[5px] w-1.5 h-1.5 rounded-full shrink-0 ${LOG_LEVEL_DOT[entry.level]}`,
-                  ),
-                ]),
-                h.span(
-                  [
-                    h.Class(
-                      `w-14 shrink-0 uppercase text-[10px] leading-5 tracking-wide ${LOG_LEVEL_STYLE[entry.level]}`,
-                    ),
-                  ],
-                  [entry.level],
-                ),
-                h.span(
-                  [
-                    h.Class(
-                      `${LOG_LEVEL_STYLE[entry.level]} leading-5 whitespace-pre-wrap`,
-                    ),
-                  ],
-                  [entry.text],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    ],
-  )
-}
-
-// The custom group color picker: a honeycomb wheel with a grayscale row,
-// a hex field, R/G/B channels, and New/Current previews. Draft edits stay
-// in the Model; OK applies them to the group, Cancel and the backdrop
-// discard them.
 function colorPickerView(model: Model, h: HtmlBuilder<Message>): Html {
   const picker = Option.getOrNull(model.colorPicker)
   if (picker === null) {
@@ -1272,72 +1537,6 @@ function shortcutRow(
   )
 }
 
-function searchView(
-  model: Model,
-  h: HtmlBuilder<Message>,
-): ReturnType<HtmlBuilder<Message>['div']> {
-  const query = model.searchText.trim()
-  const results = defaultOnSearch(model.nodes, model.searchText)
-  return h.div(
-    [h.Class('relative shrink-0')],
-    [
-      h.input([
-        h.Type('text'),
-        h.Value(model.searchText),
-        h.Placeholder('Search nodes…'),
-        h.OnInput(text => Message.ChangedSearch({ text })),
-        h.Class(
-          'w-52 bg-[#12151c] border border-[#232a36] rounded-lg px-3 py-1.5 text-[12.5px] text-neutral-100 placeholder:text-neutral-600 focus:outline-none focus:border-sky-500/50 transition-colors',
-        ),
-        h.AriaLabel('Search nodes'),
-      ]),
-      query === ''
-        ? h.empty
-        : h.div(
-            [
-              h.Class(
-                'absolute left-0 top-full mt-1.5 w-72 max-h-64 overflow-auto bg-[#12151c]/95 backdrop-blur border border-[#232a36] rounded-xl shadow-2xl shadow-black/50 z-20 flex flex-col p-1',
-              ),
-            ],
-            results.length === 0
-              ? [
-                  h.div(
-                    [h.Class('px-2.5 py-1.5 text-[12px] text-neutral-500')],
-                    ['No matching nodes.'],
-                  ),
-                ]
-              : results.map(node =>
-                  h.keyed('button')(
-                    node.id,
-                    [
-                      h.OnClick(
-                        Message.SelectedSearchResult({ nodeId: node.id }),
-                      ),
-                      h.Class(
-                        'flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-neutral-800/70',
-                      ),
-                    ],
-                    [
-                      h.span(
-                        [h.Class('text-[12.5px] text-neutral-200')],
-                        [nodeLabel(node)],
-                      ),
-                      h.span(
-                        [
-                          h.Class(
-                            'ml-auto text-[10.5px] font-mono text-neutral-500',
-                          ),
-                        ],
-                        [node.id],
-                      ),
-                    ],
-                  ),
-                ),
-          ),
-    ],
-  )
-}
-
 function canvasView(
   model: Model,
   h: HtmlBuilder<Message>,
@@ -1374,64 +1573,25 @@ function canvasView(
   const w = BASE_W / model.viewport.zoom
   const ww = BASE_H / model.viewport.zoom
   return h.div(
-    [h.Class('flex-1 relative min-w-0 bg-[#0a0c10]')],
+    [h.Class('graph-viewport')],
     [
       h.div(
+        [h.Class('graph-loading')],
         [
-          h.Class(
-            'absolute bottom-3 left-3 flex items-center gap-2 z-10 rounded-xl border border-[#232a36] bg-[#12151c]/90 backdrop-blur px-3 py-2 shadow-xl shadow-black/30',
-          ),
-        ],
-        [
-          h.input([
-            h.Type('range'),
-            h.Min(String(Math.round(ZOOM_MIN * 100))),
-            h.Max(String(Math.round(ZOOM_MAX * 100))),
-            h.Step('5'),
-            h.Value(String(Math.round(model.viewport.zoom * 100))),
-            h.OnInput(valueText => Message.ChangedZoom({ valueText })),
-            h.Class('w-32 accent-sky-400'),
-            h.AriaLabel('Zoom'),
-          ]),
-          h.span(
-            [
-              h.Class(
-                'w-10 text-right text-[11.5px] text-neutral-400 tabular-nums',
-              ),
-            ],
-            [`${Math.round(model.viewport.zoom * 100)}%`],
-          ),
-          h.button(
-            [
-              h.OnClick(Message.ResetView()),
-              h.Class(
-                'text-[11.5px] text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800/80 rounded-md px-2 py-0.5 border border-transparent transition-colors',
-              ),
-              h.AriaLabel('Reset view'),
-              h.Title('Reset view'),
-            ],
-            ['Reset'],
-          ),
-          h.span([h.Class('w-px h-5 bg-[#232a36]')]),
           h.button(
             [
               h.OnClick(Message.ToggledSimulateLoading()),
-              h.Class(
-                model.simulateLoading
-                  ? 'text-[11.5px] text-sky-300 bg-sky-500/15 border border-sky-500/30 rounded-md px-2 py-0.5'
-                  : 'text-[11.5px] text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800/80 border border-transparent rounded-md px-2 py-0.5 transition-colors',
-              ),
+              h.Class(model.simulateLoading ? 'on' : ''),
               h.AriaPressed(model.simulateLoading ? 'true' : 'false'),
+              h.AriaLabel('Simulate loading'),
+              h.Title('Toggle the node loading state'),
             ],
-            ['Simulate loading'],
+            [model.simulateLoading ? 'Loading on' : 'Loading off'],
           ),
           h.select(
             [
               h.OnChange(variant => Message.ChangedLoadingVariant({ variant })),
               h.Value(model.loadingVariant),
-              h.Class(
-                'bg-[#12151c] border border-[#232a36] rounded-md px-1.5 py-0.5 text-[11.5px] text-neutral-300 outline-none cursor-pointer',
-              ),
               h.AriaLabel('Loading variant'),
             ],
             LOADING_VARIANTS.map(variant =>
@@ -1440,6 +1600,38 @@ function canvasView(
                 [variant === 'border' ? 'Border' : 'Overlay'],
               ),
             ),
+          ),
+        ],
+      ),
+      h.div(
+        [h.Class('graph-hud')],
+        [
+          h.span([], ['LMB select']),
+          h.span([], ['MMB pan']),
+          h.span([], ['Wheel zoom']),
+          h.span([], ['Right-click add']),
+        ],
+      ),
+      h.div(
+        [h.Class('graph-zoom')],
+        [
+          h.input([
+            h.Type('range'),
+            h.Min(String(Math.round(ZOOM_MIN * 100))),
+            h.Max(String(Math.round(ZOOM_MAX * 100))),
+            h.Step('5'),
+            h.Value(String(Math.round(model.viewport.zoom * 100))),
+            h.OnInput(valueText => Message.ChangedZoom({ valueText })),
+            h.AriaLabel('Zoom'),
+          ]),
+          h.span([], [`${Math.round(model.viewport.zoom * 100)}%`]),
+          h.button(
+            [
+              h.OnClick(Message.ResetView()),
+              h.AriaLabel('Reset view'),
+              h.Title('Fit graph'),
+            ],
+            ['Fit'],
           ),
         ],
       ),
@@ -1465,16 +1657,17 @@ function canvasView(
               h.pattern(
                 [
                   h.Id('dot-grid'),
-                  h.Width('26'),
-                  h.Height('26'),
+                  h.Width('16'),
+                  h.Height('16'),
                   h.PatternUnits('userSpaceOnUse'),
                 ],
                 [
-                  h.circle([
-                    h.Cx('1.1'),
-                    h.Cy('1.1'),
-                    h.R('1.1'),
-                    h.Fill('#1c232d'),
+                  h.path([
+                    h.D('M 16 0 L 0 0 0 16'),
+                    h.Fill('none'),
+                    h.Stroke('#ffffff'),
+                    h.StrokeOpacity('0.035'),
+                    h.StrokeWidth('1'),
                   ]),
                 ],
               ),
@@ -1790,23 +1983,14 @@ function canvasView(
       minimapView(model, h),
       contextMenuView(model, h),
       nodeMenuView(model, h),
+      playPreviewView(model, h),
     ],
   )
 }
 
 function minimapView(model: Model, h: HtmlBuilder<Message>): Html {
   if (!model.minimapVisible) {
-    return h.button(
-      [
-        h.OnClick(Message.ToggledMinimap()),
-        h.Class(
-          'absolute bottom-3 right-3 z-10 bg-[#12151c]/90 hover:bg-[#1a2029] border border-[#232a36] rounded-lg px-2 py-1 text-[12px] text-neutral-400 hover:text-neutral-100 transition-colors',
-        ),
-        h.AriaLabel('Show minimap'),
-        h.Title('Show minimap'),
-      ],
-      ['▸'],
-    )
+    return h.empty
   }
   const viewW = BASE_W / model.viewport.zoom
   const viewH = BASE_H / model.viewport.zoom
@@ -2246,14 +2430,14 @@ function nodeView(
         h.Y('0'),
         h.Width(String(NODE_W)),
         h.Height(String(height)),
-        h.Rx('10'),
-        h.Fill('#12151c'),
+        h.Rx('3'),
+        h.Fill('#242424'),
         h.Stroke(
           status === 'error'
             ? '#f85149'
             : status === 'warning'
               ? '#d29922'
-              : '#272e3a',
+              : '#4b4b4b',
         ),
         h.StrokeWidth(emphasised ? '1.5' : '1'),
         h.OnClick(Message.SelectedNode({ nodeId: node.id })),
@@ -2264,7 +2448,7 @@ function nodeView(
             h.Y('-4'),
             h.Width(String(NODE_W + 8)),
             h.Height(String(height + 8)),
-            h.Rx('13'),
+            h.Rx('4'),
             h.Fill('none'),
             h.Stroke(HIGHLIGHT_COLOR),
             h.StrokeWidth('2'),
@@ -2275,7 +2459,7 @@ function nodeView(
               h.Y('-4'),
               h.Width(String(NODE_W + 8)),
               h.Height(String(height + 8)),
-              h.Rx('13'),
+              h.Rx('4'),
               h.Fill('none'),
               h.Stroke(HIGHLIGHT_COLOR),
               h.StrokeWidth('2'),
@@ -2288,9 +2472,9 @@ function nodeView(
         h.Y('0'),
         h.Width(String(NODE_W)),
         h.Height(String(HEADER_H)),
-        h.Rx('10'),
-        h.Fill(headerColor),
-        h.FillOpacity(status === 'initial' ? '0.14' : '0.24'),
+        h.Rx('3'),
+        h.Fill(selected ? '#35414d' : '#303030'),
+        h.FillOpacity('1'),
         h.Cursor('grab'),
         h.OnPointerDown((_t, button, sx, sy) =>
           button === 0
@@ -2306,15 +2490,22 @@ function nodeView(
         h.Width(String(NODE_W - 2)),
         h.Height('2'),
         h.Fill(headerColor),
-        h.FillOpacity('0.55'),
+        h.FillOpacity('0.9'),
+        h.PointerEvents('none'),
+      ]),
+      h.circle([
+        h.Cx('11'),
+        h.Cy(String(HEADER_H / 2)),
+        h.R('2.5'),
+        h.Fill(headerColor),
         h.PointerEvents('none'),
       ]),
       h.text(
         [
-          h.X('11'),
-          h.Y('20'),
-          h.Fill('#f0f6fc'),
-          h.FontSize('12.5'),
+          h.X('20'),
+          h.Y('19'),
+          h.Fill('#e7e7e7'),
+          h.FontSize('11'),
           h.FontWeight('600'),
           h.PointerEvents('none'),
         ],
@@ -2323,9 +2514,9 @@ function nodeView(
       h.text(
         [
           h.X(String(NODE_W - 11)),
-          h.Y('19.5'),
-          h.Fill('#77839a'),
-          h.FontSize('10'),
+          h.Y('18.5'),
+          h.Fill('#6f6f6f'),
+          h.FontSize('8.5'),
           h.FontFamily('ui-monospace, monospace'),
           h.TextAnchor('end'),
           h.PointerEvents('none'),
@@ -2526,46 +2717,6 @@ function previewSwatch(
     h.Stroke('#272e3a'),
     h.AriaLabel(`${node.id} preview swatch`),
   ])
-}
-
-function inspectorView(
-  model: Model,
-  h: HtmlBuilder<Message>,
-): ReturnType<HtmlBuilder<Message>['div']> {
-  const selectedGroup = model.groups.find(
-    group => group.id === Option.getOrNull(model.selectedGroupId),
-  )
-  if (selectedGroup !== undefined) {
-    return groupInspector(h, selectedGroup)
-  }
-  const selectedCollapsed = model.collapsed.find(
-    entry => entry.id === Option.getOrNull(model.selectedCollapsedId),
-  )
-  if (selectedCollapsed !== undefined) {
-    return collapsedInspector(h, selectedCollapsed)
-  }
-  const selected = model.nodes.find(n => n.id === model.selectedNodeIds[0])
-  return h.div(
-    [h.Class('px-4 py-3.5 border-b border-[#161c26] max-h-64 overflow-auto')],
-    [
-      h.div(
-        [
-          h.Class(
-            'text-[11px] font-semibold uppercase tracking-[0.14em] text-neutral-500 mb-3',
-          ),
-        ],
-        ['Inspector'],
-      ),
-      selected === undefined
-        ? h.div(
-            [h.Class('text-neutral-500')],
-            ['Select a node to edit its values.'],
-          )
-        : isRerouteType(selected.type)
-          ? rerouteInspector(h, model, selected)
-          : inspectorFor(h, selected),
-    ],
-  )
 }
 
 const INSPECTOR_BUTTON =
@@ -2862,6 +3013,52 @@ function groupInspector(
 const PARAM_INPUT_CLASS =
   'w-full bg-[#12151c] border border-[#232a36] rounded-md px-2.5 py-1.5 text-[12.5px] text-neutral-100 focus:outline-none focus:border-sky-500/50 transition-colors'
 
+function nodePortSummary(
+  h: HtmlBuilder<Message>,
+  node: EditorNode,
+): Html {
+  if (!isNodeType(node.type)) {
+    return h.empty
+  }
+  const def = NODE_REGISTRY[node.type]
+  const rows = [
+    ...def.inputs.map(port => ({ ...port, direction: 'in' as const })),
+    ...def.outputs.map(port => ({ ...port, direction: 'out' as const })),
+  ]
+  if (rows.length === 0) {
+    return h.empty
+  }
+  return h.div(
+    [h.Class('detail-ports')],
+    [
+      h.div([h.Class('detail-subhead')], ['Inputs']),
+      ...def.inputs.map(port =>
+        h.div(
+          [h.Class('detail-pin')],
+          [
+            h.span([h.Class('dot'), h.Style({ backgroundColor: typeColor(port.valueType) })]),
+            h.span([], [port.name]),
+            h.span([h.Class('type')], [port.valueType]),
+          ],
+        ),
+      ),
+      def.outputs.length === 0
+        ? h.empty
+        : h.div([h.Class('detail-subhead')], ['Outputs']),
+      ...def.outputs.map(port =>
+        h.div(
+          [h.Class('detail-pin')],
+          [
+            h.span([h.Class('dot'), h.Style({ backgroundColor: typeColor(port.valueType) })]),
+            h.span([], [port.name]),
+            h.span([h.Class('type')], [port.valueType]),
+          ],
+        ),
+      ),
+    ],
+  )
+}
+
 function inspectorFor(
   h: HtmlBuilder<Message>,
   node: EditorNode,
@@ -2947,6 +3144,7 @@ function inspectorFor(
     [h.Class('flex flex-col gap-2')],
     [
       h.div([h.Class('text-neutral-400')], [`${node.type} (${node.id})`]),
+      nodePortSummary(h, node),
       ...rows,
       rows.length === 0
         ? h.div(
@@ -2962,181 +3160,6 @@ function inspectorFor(
           ),
         ],
         ['Delete node'],
-      ),
-    ],
-  )
-}
-
-function hlslView(
-  _model: Model,
-  h: HtmlBuilder<Message>,
-  result: ReturnType<typeof generate>,
-): ReturnType<HtmlBuilder<Message>['div']> {
-  return h.div(
-    [h.Class('px-4 py-3.5 border-b border-[#161c26] flex flex-col min-h-0')],
-    [
-      h.div(
-        [h.Class('flex items-center mb-3')],
-        [
-          h.span(
-            [
-              h.Class(
-                'text-[11px] font-semibold uppercase tracking-[0.14em] text-neutral-500',
-              ),
-            ],
-            ['Generated HLSL'],
-          ),
-          h.button(
-            [
-              h.OnClick(Message.RequestedCopyHlsl()),
-              h.Class(
-                'ml-auto text-[11.5px] text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800/80 border border-transparent rounded-md px-2 py-0.5 transition-colors',
-              ),
-              h.AriaLabel('Copy HLSL'),
-              h.Title('Copy generated HLSL'),
-            ],
-            ['Copy'],
-          ),
-        ],
-      ),
-      result.ok
-        ? h.div(
-            [
-              h.Class(
-                'rounded-xl border border-[#1c2230] overflow-hidden bg-[#0a0c10]',
-              ),
-            ],
-            [
-              h.div(
-                [
-                  h.Class(
-                    'flex items-center gap-1.5 px-3 py-2 bg-[#12151c] border-b border-[#1c2230]',
-                  ),
-                ],
-                [
-                  h.span([h.Class('w-2 h-2 rounded-full bg-[#ff5f57]')]),
-                  h.span([h.Class('w-2 h-2 rounded-full bg-[#febc2e]')]),
-                  h.span([h.Class('w-2 h-2 rounded-full bg-[#28c840]')]),
-                  h.span(
-                    [h.Class('ml-1.5 text-[10px] font-mono text-neutral-500')],
-                    ['fragment.hlsl'],
-                  ),
-                ],
-              ),
-              h.pre(
-                [
-                  h.Class(
-                    'p-3 overflow-auto text-[11.5px] leading-relaxed font-mono text-emerald-300/90 whitespace-pre-wrap',
-                  ),
-                ],
-                [result.code],
-              ),
-            ],
-          )
-        : h.div(
-            [
-              h.Class(
-                'bg-red-500/10 border border-red-500/25 rounded-lg p-3 text-[12.5px] text-red-300',
-              ),
-            ],
-            ['Graph is invalid. Fix the problems below.'],
-          ),
-    ],
-  )
-}
-
-function problemsView(
-  _model: Model,
-  h: HtmlBuilder<Message>,
-  errors: ReturnType<typeof validate>,
-): ReturnType<HtmlBuilder<Message>['div']> {
-  return h.div(
-    [h.Class('px-4 py-3.5 flex-1 overflow-auto min-h-0')],
-    [
-      h.div(
-        [
-          h.Class(
-            'text-[11px] font-semibold uppercase tracking-[0.14em] text-neutral-500 mb-3',
-          ),
-        ],
-        [`Problems (${errors.length})`],
-      ),
-      errors.length === 0
-        ? h.div([h.Class('text-[12px] text-neutral-600')], ['No problems.'])
-        : h.div(
-            [h.Class('flex flex-col gap-1.5')],
-            errors.map(error =>
-              h.div(
-                [
-                  h.Class(
-                    'bg-[#12151c] border border-[#232a36] rounded-md px-2.5 py-2 flex items-start gap-2',
-                  ),
-                ],
-                [
-                  h.span(
-                    [
-                      h.Class(
-                        'text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-red-500/10 text-red-300 border border-red-500/25 shrink-0 mt-0.5',
-                      ),
-                    ],
-                    [error.code],
-                  ),
-                  h.span(
-                    [
-                      h.Class(
-                        'text-[12px] text-neutral-300 whitespace-pre-line flex-1',
-                      ),
-                    ],
-                    [error.message],
-                  ),
-                  error.nodeId !== undefined
-                    ? h.button(
-                        [
-                          h.OnClick(
-                            Message.SelectedNode({ nodeId: error.nodeId }),
-                          ),
-                          h.Class(
-                            'shrink-0 mt-0.5 text-[10.5px] font-mono text-sky-400 hover:text-sky-300 bg-sky-500/10 border border-sky-500/25 rounded px-1.5 py-0.5 transition-colors',
-                          ),
-                        ],
-                        [`${error.nodeId}`],
-                      )
-                    : h.empty,
-                ],
-              ),
-            ),
-          ),
-    ],
-  )
-}
-
-function statusView(
-  model: Model,
-  h: HtmlBuilder<Message>,
-): ReturnType<HtmlBuilder<Message>['div']> {
-  const pending = model.pending.active
-    ? `Connecting from ${model.pending.fromNodeId}.${model.pending.fromPort} — click an input port (Esc cancels).`
-    : model.status
-  return h.div(
-    [
-      h.Class(
-        'h-9 shrink-0 flex items-center gap-2.5 px-4 border-t border-[#1c2230] bg-[#0e1116] text-[11.5px] text-neutral-400',
-      ),
-    ],
-    [
-      h.span([
-        h.Class(
-          pending === ''
-            ? 'w-1.5 h-1.5 rounded-full bg-emerald-400/80'
-            : 'w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse',
-        ),
-      ]),
-      h.span([h.Class('truncate')], [pending === '' ? 'Ready.' : pending]),
-      h.span(
-        [h.Class('ml-auto shrink-0 text-neutral-600')],
-        [
-          'Del delete · Ctrl+G group · Ctrl+C/V copy · right-click canvas to add',
-        ],
       ),
     ],
   )

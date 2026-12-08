@@ -1,5 +1,7 @@
 # HLSL Graph Editor — Research
 
+> Migration note (2026-12-08): the frontend moved from Foldkit to Effect UI. The Foldkit sections below record the original Phase-0 evaluation and are kept as history.
+
 Date: 2026-10-08. Sources are newest official docs; secondary sources used only for practical context.
 
 ## 1. HLSL findings (Microsoft Learn, Win32 HLSL reference)
@@ -51,7 +53,7 @@ Sources:
 
 - **Node**: operation/input/output + unconnected Controls. **Port**: typed input/output endpoint. **Edge**: directed output→input connection carrying a DataType. **Graph**: nodes + edges + master/output node.
 - Unity rules copied: **one edge per input port, many per output port**; unconnected inputs fall back to Default Input (constant field). Port colors encode type.
-- Concepts extracted (not copied): typed ports, explicit conversion nodes (Split/Combine/Swizzle), validation pass before codegen, dependency traversal from master node (topological order, not screen position), generated HLSL per-stage, `Copy Shader` inspection equivalent to our HLSL panel.
+- Concepts extracted (not copied): typed ports, explicit conversion nodes (Split/Combine/Swizzle), validation pass before codegen, dependency traversal from master node (topological order, not screen position), generated shader source per target, `Copy Shader` inspection equivalent to our Shader Code panel.
 - Unreal/Blender confirm same pipeline: type-check → DAG walk → IR → emit. Cycles must be rejected (shaders are DAGs).
 - Sources:
   - https://docs.unity3d.com/Packages/com.unity.shadergraph@13.0/manual/Port.html
@@ -83,8 +85,8 @@ Sources:
 
 ## 6. Architectural decisions
 
-1. `packages/*` pure TypeScript, zero Foldkit imports; `apps/web` is the only Foldkit layer. HLSL gen independent of UI.
-2. Pipeline `Graph → validate → IR → HLSL`; IR strips `position/selection/viewport`.
+1. `packages/*` pure TypeScript, zero Foldkit imports; `apps/web` is the only Foldkit layer. HLSL and GLSL generation independent of UI.
+2. Pipeline `Graph → validate → IR → HLSL / GLSL`; IR strips `position/selection/viewport`.
 3. `canConnect`: exact match pass; `float→floatN` splat pass; everything else (incl. `floatN→float`, future resources) fail with `Type mismatch: Expected X, Received Y`.
 4. Codegen: DFS from `FragmentOutput`, topo-sort with id-tiebreak (deterministic), CSE via `_n` lets; invalid graph emits no code.
 5. Serialization `{version:1,nodes,edges}` + migrator hook; undo stores graph-only snapshots.
@@ -96,3 +98,17 @@ Sources:
 - Node 22.14.0 < documented 22.22.2 — may need upgrade for `create-foldkit-app`.
 - `create-foldkit-app` non-interactive flags unverified until run — fallback is manual Vite+Foldkit wiring per docs.
 - HLSL `double` I/O packing and matrix packing nuances deferred (not MVP1 surface).
+
+## 8. GLSL target addendum
+
+- **Target:** GLSL ES 3.00 (`#version 300 es`), the shading language of WebGL2 and OpenGL ES 3.0. Chosen over desktop GLSL so the output can run in a browser game without a transpiler.
+- **Entry point:** one fragment output (`out vec4 fragColor`) and `void main()`; no `SV_Target` equivalent in GLSL ES.
+- **Types and resources:** `floatN → vecN`; `Texture2D` + `SamplerState` → `uniform sampler2D`; `TextureCube` → `uniform samplerCube`; `.Sample` → `texture()`.
+- **Names:** IR variables `_N` are emitted as GLSL locals `vN`; scene uniforms use a `u` prefix. Texture uniforms keep `TexN` for binding parity with HLSL.
+- **Matrices:** GLSL matrices are column-major. The object-space normal path uses `mat3(uWorldToObject) * n`; the host uploads the matrix in GLSL's native convention, mirroring HLSL's native `mul()` path.
+- **Helpers:** normal-map unpack and sRGB→linear conversion use float4 helpers so sampled alpha is preserved and every expression is valid in both languages.
+- **Verification:** generated GLSL for a simple graph and an all-feature graph (2D texture normal+sRGB, cubemap, camera, normal, light, object matrix) compiled in Chromium's WebGL2 GLSL compiler.
+- Sources:
+  - https://registry.khronos.org/OpenGL/specs/es/3.0/GLSL_ES_Specification_3.00.pdf
+  - https://registry.khronos.org/webgl/specs/latest/2.0/
+  - https://registry.khronos.org/OpenGL-Refpages/es3.0/

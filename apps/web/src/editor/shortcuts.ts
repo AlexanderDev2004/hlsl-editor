@@ -1,6 +1,6 @@
 // Pure shortcut catalog: the commands the editor exposes, their default
 // bindings, platform-aware display formatting, and the translation between a
-// raw keyboard event and a Foldkit binding string. No Foldkit imports.
+// raw keyboard event and a binding string. No UI-framework imports.
 
 import { Option, Predicate } from 'effect'
 
@@ -122,7 +122,7 @@ export function bindingOwner(
   return entry === undefined ? null : entry[0]
 }
 
-// Foldkit matches key tokens case-insensitively, so two bindings that differ
+// Binding matching is case-insensitive, so two bindings that differ
 // only in the case of their key token are the same shortcut. Canonicalising
 // makes conflict detection agree with matching.
 export function canonicalBinding(binding: string): string {
@@ -207,7 +207,7 @@ function labelForKey(key: string): string {
   return key
 }
 
-// Renders a Foldkit binding string for a display platform: `⌘⇧G` on macOS,
+// Renders a binding string for a display platform: `⌘⇧G` on macOS,
 // `Ctrl+Shift+G` on Windows. `Mod` resolves to the platform's primary
 // modifier; the stored binding stays platform-neutral.
 export function formatShortcut(
@@ -276,7 +276,7 @@ function keyToken(key: string): string {
   return key
 }
 
-// Turns a keyboard event into a Foldkit binding string. The platform's
+// Turns a keyboard event into a binding string. The platform's
 // primary modifier (Meta on Apple, Control elsewhere) is stored as `Mod`, so
 // the binding keeps working on the other platform. Returns None for a
 // modifier-only or unidentified key, which leaves recording active.

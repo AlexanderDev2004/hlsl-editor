@@ -1,8 +1,8 @@
-// Editor Model: Schema-defined Foldkit state plus the pure bridge to the
+// Editor Model: Schema-defined editor state plus the pure bridge to the
 // framework-independent graph domain (packages/graph, packages/shader-nodes).
 
 import { Option, Schema } from 'effect'
-import { modifyFields } from 'foldkit/struct'
+import { modifyFields } from './struct'
 
 import type { Graph } from '@hlsl-editor/graph'
 import {
@@ -240,6 +240,15 @@ export const Model = Schema.Struct({
   logs: Schema.Array(LogEntry),
   nextLogId: Schema.Number,
   logPanelOpen: Schema.Boolean,
+  shaderTarget: Schema.Union([Schema.Literal('hlsl'), Schema.Literal('glsl')]),
+  bottomTab: Schema.Union([
+    Schema.Literal('stats'),
+    Schema.Literal('hlsl'),
+    Schema.Literal('glsl'),
+    Schema.Literal('problems'),
+    Schema.Literal('logs'),
+  ]),
+  paletteCategory: Schema.String,
   simulateLoading: Schema.Boolean,
   loadingVariant: Schema.Union([
     Schema.Literal('border'),
@@ -304,7 +313,7 @@ export function seedModel(): Model {
     outputNodeId: Option.some('n4'),
     nextNode: 5,
     nextEdge: 4,
-    selectedNodeIds: [],
+    selectedNodeIds: ['n3'],
     selectedEdgeId: Option.none(),
     hoveredEdgeId: Option.none(),
     groups: [],
@@ -326,7 +335,7 @@ export function seedModel(): Model {
     storageAvailable: true,
     clipboard: Option.none(),
     pasteOffset: 1,
-    minimapVisible: true,
+    minimapVisible: false,
     contextMenu: Option.none(),
     nodeMenu: Option.none(),
     colorPicker: Option.none(),
@@ -334,6 +343,9 @@ export function seedModel(): Model {
     logs: [],
     nextLogId: 1,
     logPanelOpen: true,
+    shaderTarget: 'hlsl',
+    bottomTab: 'stats',
+    paletteCategory: 'all',
     simulateLoading: false,
     loadingVariant: 'border',
     settingsOpen: false,

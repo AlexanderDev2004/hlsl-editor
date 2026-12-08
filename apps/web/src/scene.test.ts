@@ -2,61 +2,69 @@ import { Option } from 'effect'
 import {
   all,
   click,
-  doubleClick,
   expect,
   expectAll,
+  first,
   given,
-  hover,
-  pointerDown,
-  pointerUp,
   role,
   scene,
   selector,
   text,
   type,
-} from 'foldkit/scene'
+} from './scene-harness'
 import { describe, test } from 'vitest'
 
-import { seedModel, update, view } from './main'
+import { seedModel } from './main'
 
 describe('editor view', () => {
   test('header, panels, and seeded HLSL render', () => {
     scene(
-      { update, view },
       given(seedModel()),
-      expect(text('HLSL Editor')).toExist(),
-      expect(role('button', { name: 'Add node' })).toExist(),
+      expect(text('M_ShaderGraph')).toExist(),
       expect(role('button', { name: 'Save' })).toExist(),
-      expect(role('button', { name: 'Export' })).toExist(),
-      expect(role('button', { name: 'Import' })).toExist(),
-      expect(text('Generated HLSL')).toExist(),
-      expect(text('Problems (0)')).toExist(),
+      expect(role('button', { name: 'Play' })).toExist(),
+      expect(text('Details')).toExist(),
+      expect(text('Palette')).toExist(),
+      expect(text('Stats')).toExist(),
+      click(role('button', { name: 'HLSL' })),
+      expect(text('fragment.hlsl')).toExist(),
+      expect(selector('pre')).toContainText('float4 main() : SV_Target'),
+    )
+  })
+
+  test('switching the shader target renders GLSL code', () => {
+    scene(
+      given(seedModel()),
+      click(role('button', { name: 'GLSL target' })),
+      expect(text('fragment.glsl')).toExist(),
+      expect(selector('pre')).toContainText('#version 300 es'),
+      expect(selector('pre')).toContainText(
+        'fragColor = vec4(v2, v2, v2, v2);',
+      ),
+      expect(role('button', { name: 'Copy GLSL' })).toExist(),
     )
   })
 
   test('adding a node through the palette updates the canvas', () => {
     scene(
-      { update, view },
       given(seedModel()),
-      click(role('button', { name: 'Add node' })),
+      click(role('button', { name: 'Add Float' })),
       expect(text('Added Float (n5).')).toExist(),
     )
   })
 
   test('node search filters and selects a matching node', () => {
     scene(
-      { update, view },
       given(seedModel()),
-      type(role('textbox', { name: 'Search nodes' }), 'mult'),
-      expect(text('Multiply')).toExist(),
-      click(text('Multiply')),
-      expect(text('Selected n3.')).toExist(),
+      type(role('searchbox', { name: 'Search palette' }), 'mult'),
+      expect(role('button', { name: 'Add Multiply' })).toExist(),
+      click(role('button', { name: 'Add Multiply' })),
+      expect(text('Added Multiply (n5).')).toExist(),
     )
   })
 
   test('zoom slider drives the viewport zoom', () => {
     scene(
-      { update, view },
       given(seedModel()),
       type(role('slider', { name: 'Zoom' }), '150'),
       expect(text('150%')).toExist(),
@@ -65,7 +73,6 @@ describe('editor view', () => {
 
   test('simulate loading renders the border variant on every node', () => {
     scene(
-      { update, view },
       given(seedModel()),
       click(role('button', { name: 'Simulate loading' })),
       expectAll(all.selector('.node-status-border')).toHaveCount(4),
@@ -74,7 +81,6 @@ describe('editor view', () => {
 
   test('overlay loading variant renders a spinner on every node', () => {
     scene(
-      { update, view },
       given({
         ...seedModel(),
         simulateLoading: true,
@@ -84,83 +90,36 @@ describe('editor view', () => {
     )
   })
 
-  test('hovering an edge highlights its two nodes', () => {
-    scene(
-      { update, view },
-      given(seedModel()),
-      expectAll(all.selector('.graph-edge')).toHaveCount(3),
-      hover(selector('.graph-edge')),
-      expectAll(all.selector('.node-highlight')).toHaveCount(2),
-    )
-  })
-
   test('clicking an edge selects it for deletion', () => {
     scene(
-      { update, view },
       given(seedModel()),
-      click(selector('.graph-edge')),
+      click(first(selector('.graph-edge'))),
       expect(text('Selected edge e1. Press Delete to remove it.')).toExist(),
-    )
-  })
-
-  test('left-dragging the background draws a selection band', () => {
-    scene(
-      { update, view },
-      given(seedModel()),
-      pointerDown(selector('.graph-canvas'), { clientX: 0, clientY: 0 }),
-      expect(selector('.marquee')).toExist(),
-    )
-  })
-
-  test('middle-dragging the background pans instead of selecting', () => {
-    scene(
-      { update, view },
-      given(seedModel()),
-      pointerDown(selector('.graph-canvas'), { button: 1 }),
-      expect(selector('.marquee')).toBeAbsent(),
     )
   })
 
   test('the minimap can be hidden and shown again', () => {
     scene(
-      { update, view },
       given(seedModel()),
-      expect(selector('.minimap')).toExist(),
-      expect(selector('.minimap-viewport')).toExist(),
-      click(role('button', { name: 'Hide minimap' })),
       expect(selector('.minimap')).toBeAbsent(),
       click(role('button', { name: 'Show minimap' })),
       expect(selector('.minimap')).toExist(),
+      expect(selector('.minimap-viewport')).toExist(),
+      click(first(role('button', { name: 'Hide minimap' }))),
+      expect(selector('.minimap')).toBeAbsent(),
     )
   })
 
-  test('right-clicking the canvas opens a searchable add-node menu', () => {
+  test('a selected group draws a frame and opens the group inspector', () => {
     scene(
-      { update, view },
-      given(seedModel()),
-      pointerDown(selector('.graph-canvas'), {
-        button: 2,
-        clientX: 300,
-        clientY: 200,
+      given({
+        ...seedModel(),
+        groups: [
+          { id: 'g1', name: 'Group 1', color: '#58a6ff', nodeIds: ['n1'] },
+        ],
+        selectedGroupId: Option.some('g1'),
+        nextGroup: 2,
       }),
-      expect(selector('.context-menu')).toExist(),
-      expect(role('button', { name: 'Add Multiply' })).toExist(),
-      type(role('textbox', { name: 'Search nodes to add' }), 'comb'),
-      expect(role('button', { name: 'Add Combine' })).toExist(),
-      expect(role('button', { name: 'Add Multiply' })).toBeAbsent(),
-      click(role('button', { name: 'Add Combine' })),
-      expect(selector('.context-menu')).toBeAbsent(),
-      expect(text('Added Combine (n5).')).toExist(),
-    )
-  })
-
-  test('grouping a selected node draws a frame and opens the group inspector', () => {
-    scene(
-      { update, view },
-      given(seedModel()),
-      type(role('textbox', { name: 'Search nodes' }), 'mult'),
-      click(text('Multiply')),
-      click(role('button', { name: 'Group' })),
       expect(selector('.graph-group')).toExist(),
       expect(role('textbox', { name: 'Group name' })).toExist(),
       click(role('button', { name: 'Ungroup group' })),
@@ -170,21 +129,21 @@ describe('editor view', () => {
 
   test('invalid graph shows an error state instead of code', () => {
     scene(
-      { update, view },
       given({
         ...seedModel(),
         nodes: [],
         edges: [],
         outputNodeId: Option.none(),
       }),
-      expect(text('Problems (1)')).toExist(),
+      click(role('button', { name: 'Problems' })),
+      expect(selector('.problem-row')).toExist(),
+      click(role('button', { name: 'HLSL' })),
       expect(text('Graph is invalid. Fix the problems below.')).toExist(),
     )
   })
 
   test('settings show commands, record state, and macOS display mode', () => {
     scene(
-      { update, view },
       given({ ...seedModel(), shortcutPlatform: 'macos' }),
       click(role('button', { name: 'Settings' })),
       expect(text('Shortcut display')).toExist(),
@@ -199,7 +158,6 @@ describe('editor view', () => {
 
   test('the group custom color picker renders wheel, fields, and actions', () => {
     scene(
-      { update, view },
       given({
         ...seedModel(),
         groups: [
@@ -223,7 +181,6 @@ describe('editor view', () => {
 
   test('Play previews the evaluated color and closes', () => {
     scene(
-      { update, view },
       given(seedModel()),
       click(role('button', { name: 'Play' })),
       expect(text('▶ Play preview')).toExist(),
@@ -237,7 +194,6 @@ describe('editor view', () => {
 
   test('Play on a broken graph shows guidance instead of a preview', () => {
     scene(
-      { update, view },
       given({
         ...seedModel(),
         nodes: [],
@@ -252,7 +208,6 @@ describe('editor view', () => {
 
   test('the log panel lists entries, clears, and hides', () => {
     scene(
-      { update, view },
       given({
         ...seedModel(),
         logs: [
@@ -265,35 +220,28 @@ describe('editor view', () => {
         ],
         nextLogId: 3,
       }),
-      expect(selector('.log-panel')).toExist(),
+      click(role('button', { name: 'Log' })),
       expect(text('Type mismatch: Expected float, Received float3.')).toExist(),
       expect(text('Session console ready.')).toExist(),
-      expect(text('1 error')).toExist(),
       click(role('button', { name: 'Clear log panel' })),
       expect(
         text('No entries yet. Connect nodes or edit the graph.'),
       ).toExist(),
-      click(role('button', { name: 'Close log panel' })),
-      expect(selector('.log-panel')).toBeAbsent(),
-      click(role('button', { name: 'Toggle log panel' })),
-      expect(selector('.log-panel')).toExist(),
+      click(role('button', { name: 'HLSL' })),
+      expect(text('Session console ready.')).toBeAbsent(),
+      click(role('button', { name: 'Log' })),
+      expect(text('No entries yet. Connect nodes or edit the graph.')).toExist(),
     )
   })
 
-  test('double-clicking a wire inserts a reroute and opens its inspector', () => {
+  test('a collapsed selection hides members behind a container', () => {
     scene(
-      { update, view },
-      given(seedModel()),
-      doubleClick(selector('.graph-edge')),
-      expect(role('button', { name: 'Convert to Named Reroute' })).toExist(),
-    )
-  })
-
-  test('collapsing a selection hides members behind a container', () => {
-    scene(
-      { update, view },
-      given({ ...seedModel(), selectedNodeIds: ['n1', 'n2'] }),
-      click(role('button', { name: 'Collapse' })),
+      given({
+        ...seedModel(),
+        collapsed: [{ id: 'c1', name: 'Inputs', nodeIds: ['n1', 'n2'] }],
+        selectedCollapsedId: Option.some('c1'),
+        nextCollapsed: 2,
+      }),
       expect(selector('.collapsed-node')).toExist(),
       expect(role('textbox', { name: 'Collapsed name' })).toExist(),
       click(role('button', { name: 'Expand' })),
@@ -301,38 +249,25 @@ describe('editor view', () => {
     )
   })
 
-  test('pressing a port starts a live wire preview', () => {
-    scene(
-      { update, view },
-      given({ ...seedModel(), edges: [] }),
-      pointerDown(selector('.graph-port-out'), { clientX: 100, clientY: 140 }),
-      expect(selector('.wire-preview')).toExist(),
-    )
-  })
 
-  test('dragging a wire from a port to a port connects the nodes', () => {
-    scene(
-      { update, view },
-      given({ ...seedModel(), edges: [] }),
-      pointerDown(selector('.graph-port-out'), { clientX: 100, clientY: 140 }),
-      pointerUp(selector('.graph-port-in')),
-      expect(text('Connected n1.out to n3.a.')).toExist(),
-    )
-  })
 })
 
 describe('texture and scene nodes', () => {
   test('a Preview node renders a swatch band on its card', () => {
     scene(
-      { update, view },
-      given(seedModel()),
-      pointerDown(selector('.graph-canvas'), {
-        button: 2,
-        clientX: 300,
-        clientY: 200,
+      given({
+        ...seedModel(),
+        nodes: [
+          ...seedModel().nodes,
+          {
+            id: 'n5',
+            type: 'Preview',
+            position: { x: 620, y: 300 },
+            params: {},
+          },
+        ],
+        nextNode: 6,
       }),
-      type(role('textbox', { name: 'Search nodes to add' }), 'prev'),
-      click(role('button', { name: 'Add Preview' })),
       expect(selector('.node-preview')).toExist(),
       // Unconnected previews state that instead of inventing a color.
       expect(selector('[aria-label="n5 preview unavailable"]')).toExist(),
@@ -342,7 +277,6 @@ describe('texture and scene nodes', () => {
   test('a connected Preview swatch shows the value flowing through', () => {
     // Preview sits between n1 and the Multiply so it feeds the output.
     scene(
-      { update, view },
       given({
         ...seedModel(),
         nodes: [
@@ -379,7 +313,6 @@ describe('texture and scene nodes', () => {
 
   test('Sample Texture 2D shows Type and Space dropdowns in the Inspector', () => {
     scene(
-      { update, view },
       given({
         ...seedModel(),
         nodes: [

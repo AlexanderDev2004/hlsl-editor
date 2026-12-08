@@ -1,5 +1,5 @@
 // Color math and honeycomb geometry for the custom group color picker.
-// Pure: no Foldkit, no DOM, shared by update (validation) and view (rendering).
+// Pure: no UI framework, no DOM, shared by update (validation) and view (rendering).
 
 import { Array } from 'effect'
 

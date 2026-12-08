@@ -1,6 +1,6 @@
-# My Foldkit App
+# HLSL = GLSL Editor
 
-A Foldkit application built with Effect.
+A visual HLSL/GLSL shader graph editor built with [Effect UI](https://ui.effect.website) and [Effect](https://effect.website).
 
 ## Getting Started
 
@@ -9,7 +9,13 @@ pnpm install
 pnpm dev
 ```
 
+## Architecture
+
+- `src/editor/` holds the Model, Messages, pure update, view and Effect UI App.
+- `src/editor/legacy-html.ts` adapts the existing builder-style view to Effect UI builders.
+- `src/scene-harness.ts` runs view tests through Effect UI's `HtmlScene`.
+
 ## Learn More
 
-- [Foldkit Documentation](https://foldkit.dev)
+- [Effect UI](https://ui.effect.website)
 - [Effect Documentation](https://effect.website)

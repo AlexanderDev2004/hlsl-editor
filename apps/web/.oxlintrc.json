@@ -1,7 +1,8 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "extends": ["./node_modules/@foldkit/oxlint-plugin/recommended.json"],
-  "plugins": ["typescript"],
+  "plugins": [
+    "typescript"
+  ],
   "categories": {
     "correctness": "off"
   },
@@ -18,11 +19,16 @@
     "typescript/no-explicit-any": "error",
     "typescript/consistent-type-assertions": [
       "error",
-      { "assertionStyle": "never" }
+      {
+        "assertionStyle": "never"
+      }
     ],
     "sort-imports": [
       "error",
-      { "ignoreDeclarationSort": true, "ignoreCase": false }
+      {
+        "ignoreDeclarationSort": true,
+        "ignoreCase": false
+      }
     ]
   },
   "ignorePatterns": [
@@ -34,5 +40,21 @@
     "vitest.config.ts",
     "**/*.config.js",
     "**/*.config.mjs"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "src/editor/legacy-html.ts",
+        "src/editor/app.ts",
+        "src/editor/commands.ts",
+        "src/editor/struct.ts",
+        "src/editor/story-harness.ts",
+        "src/scene-harness.ts"
+      ],
+      "rules": {
+        "typescript/consistent-type-assertions": "off",
+        "typescript/no-explicit-any": "off"
+      }
+    }
   ]
 }

@@ -1,6 +1,7 @@
-// Public application surface. entry.ts boots the runtime; tests import
-// Model/Message/update/view without side effects.
+// Public application surface. entry.ts mounts the Effect UI App; tests
+// import Model/Message/update/view without starting a runtime.
 
+export { App } from './editor/app'
 export { Message } from './editor/message'
 export { Model, emptyModel, seedModel, toDomainGraph } from './editor/model'
 export { deriveNodeStatuses } from './editor/node-status'

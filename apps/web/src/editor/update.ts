@@ -2,12 +2,13 @@
 // only when a side effect is needed, the Commands that request it.
 
 import { Option, Predicate } from 'effect'
-import { type Update } from 'foldkit'
-import { modifyFields } from 'foldkit/struct'
+import type { Command } from '@effect/ui'
+import { modifyFields } from './struct'
 
 import {
   evaluateGraph,
   generate,
+  isShaderTarget,
   upstreamPortType,
 } from '@hlsl-editor/shader-compiler'
 import { NODE_REGISTRY, isNodeType } from '@hlsl-editor/shader-nodes'
@@ -16,7 +17,7 @@ import { canConnect, connectionErrorMessage } from '@hlsl-editor/shader-types'
 import { hiddenNodeIds } from './collapse'
 import { isValidGroupColor, normalizeHexColor } from './color-picker'
 import {
-  CopyHlsl,
+  CopyShader,
   DownloadJson,
   LoadGraph,
   LoadSettings,
@@ -67,7 +68,10 @@ import {
   serializeShortcutSettings,
 } from './shortcuts'
 
-type UpdateReturn = Update.Return<Model, Message>
+type UpdateReturn = Readonly<{
+  model: Model
+  commands?: ReadonlyArray<Command.Command<Message>>
+}>
 
 function withStatus(model: Model, status: string): Model {
   return modifyFields(model, { status: () => status })
@@ -305,6 +309,25 @@ function parseGraphText(text: string):
       collapsed: collapsed.flatMap(c => (c === null ? [] : [c])),
     },
   }
+}
+
+function serializeGraph(model: Model): string {
+  return JSON.stringify(
+    {
+      version: 1,
+      nodes: model.nodes,
+      edges: model.edges.map(edge => ({
+        id: edge.id,
+        source: { nodeId: edge.sourceNodeId, port: edge.sourcePort },
+        target: { nodeId: edge.targetNodeId, port: edge.targetPort },
+      })),
+      outputNodeId: Option.getOrNull(model.outputNodeId),
+      rerouteNames: model.rerouteNames,
+      collapsed: model.collapsed,
+    },
+    null,
+    2,
+  )
 }
 
 function applyImported(model: Model, text: string, pushUndo: boolean): Model {
@@ -1094,10 +1117,49 @@ function selectCollapsed(model: Model, collapsedId: string): Model {
   })
 }
 
+function isBottomTab(value: string): value is Model['bottomTab'] {
+  return (
+    value === 'stats' ||
+    value === 'hlsl' ||
+    value === 'glsl' ||
+    value === 'problems' ||
+    value === 'logs'
+  )
+}
+
 export const update = (model: Model, message: Message): UpdateReturn =>
-  Message.match<UpdateReturn>(message, {
+  Message.match(message, {
     RequestedAddNode: ({ x, y }) => ({
       model: addNodeAt(model, model.newNodeType, x, y),
+    }),
+    RequestedPaletteAdd: ({ nodeType, x, y }) => {
+      if (!isNodeType(nodeType)) {
+        return { model }
+      }
+      return {
+        model: addNodeAt(
+          modifyFields(model, { newNodeType: () => nodeType }),
+          nodeType,
+          x,
+          y,
+        ),
+      }
+    },
+    ChangedBottomTab: ({ tab }) => {
+      if (!isBottomTab(tab)) {
+        return { model }
+      }
+      return {
+        model: modifyFields(model, {
+          bottomTab: () => tab,
+          shaderTarget: () =>
+            tab === 'glsl' ? 'glsl' : tab === 'hlsl' ? 'hlsl' : model.shaderTarget,
+          logPanelOpen: () => tab === 'logs',
+        }),
+      }
+    },
+    ChangedPaletteCategory: ({ category }) => ({
+      model: modifyFields(model, { paletteCategory: () => category }),
     }),
     ChangedNewNodeType: ({ nodeType }) => ({
       model: modifyFields(model, { newNodeType: () => nodeType }),
@@ -1140,6 +1202,22 @@ export const update = (model: Model, message: Message): UpdateReturn =>
               zoom: () => clampZoom(percent / 100),
             }),
         }),
+      }
+    },
+    ChangedShaderTarget: ({ target }) => {
+      if (!isShaderTarget(target)) {
+        return { model }
+      }
+      const label = target === 'glsl' ? 'GLSL' : 'HLSL'
+      return {
+        model: withLog(
+          modifyFields(model, {
+            shaderTarget: () => target,
+            bottomTab: () => target,
+          }),
+          'system',
+          `Shader target: ${label}.`,
+        ),
       }
     },
     StartedNodeDrag: ({ nodeId, x, y }) => ({
@@ -1775,7 +1853,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
             `Shortcut for "${label}" set to ${formatShortcut(binding, model.shortcutPlatform)}.`,
         }),
         commands: [
-          PersistSettings({
+          PersistSettings.make({
             json: serializeShortcutSettings({
               platform: model.shortcutPlatform,
               keymap,
@@ -1798,7 +1876,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
             `Reset "${command.label}" to ${formatShortcut(command.defaultBinding, model.shortcutPlatform)}.`,
         }),
         commands: [
-          PersistSettings({
+          PersistSettings.make({
             json: serializeShortcutSettings({
               platform: model.shortcutPlatform,
               keymap,
@@ -1816,7 +1894,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
           status: () => 'All shortcuts reset to defaults.',
         }),
         commands: [
-          PersistSettings({
+          PersistSettings.make({
             json: serializeShortcutSettings({
               platform: model.shortcutPlatform,
               keymap,
@@ -1832,7 +1910,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
       return {
         model: modifyFields(model, { shortcutPlatform: () => platform }),
         commands: [
-          PersistSettings({
+          PersistSettings.make({
             json: serializeShortcutSettings({
               platform,
               keymap: model.keymap,
@@ -2230,21 +2308,10 @@ export const update = (model: Model, message: Message): UpdateReturn =>
         model: modifyFields(model, { loadingVariant: () => variant }),
       }
     },
-    RequestedSave: () => {
-      const json = JSON.stringify(
-        {
-          version: 1,
-          nodes: model.nodes,
-          edges: model.edges,
-          outputNodeId: Option.getOrNull(model.outputNodeId),
-          rerouteNames: model.rerouteNames,
-          collapsed: model.collapsed,
-        },
-        null,
-        2,
-      )
-      return { model, commands: [PersistGraph({ json })] }
-    },
+    RequestedSave: () => ({
+      model,
+      commands: [PersistGraph.make({ json: serializeGraph(model) })],
+    }),
     CompletedPersistGraph: () => ({
       model: withLog(model, 'system', 'Saved to browser storage.'),
     }),
@@ -2310,7 +2377,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
     RequestedNew: () => {
       const base = pushHistory(model)
       // A fresh graph starts valid: it always contains the one Fragment
-      // Output that HLSL generation requires.
+      // Output that shader generation requires.
       return {
         model: modifyFields(
           withLog(base, 'system', 'New graph. Add nodes from the palette.'),
@@ -2340,28 +2407,19 @@ export const update = (model: Model, message: Message): UpdateReturn =>
         ),
       }
     },
-    RequestedExport: () => {
-      const json = JSON.stringify(
-        {
-          version: 1,
-          nodes: model.nodes,
-          edges: model.edges,
-          outputNodeId: Option.getOrNull(model.outputNodeId),
-          rerouteNames: model.rerouteNames,
-          collapsed: model.collapsed,
-        },
-        null,
-        2,
-      )
-      return {
-        model,
-        commands: [DownloadJson({ json, filename: 'shader-graph.json' })],
-      }
-    },
+    RequestedExport: () => ({
+      model,
+      commands: [
+        DownloadJson.make({
+          json: serializeGraph(model),
+          filename: 'shader-graph.json',
+        }),
+      ],
+    }),
     CompletedExport: () => ({
       model: withStatus(model, 'Exported shader-graph.json.'),
     }),
-    RequestedImport: () => ({ model, commands: [PickImportFile()] }),
+    RequestedImport: () => ({ model, commands: [PickImportFile.make()] }),
     CompletedImportFile: ({ text }) => ({
       model: applyImported(model, text, true),
     }),
@@ -2371,8 +2429,8 @@ export const update = (model: Model, message: Message): UpdateReturn =>
     FailedImportFile: ({ reason }) => ({
       model: withLog(model, 'error', `Import failed: ${reason}`),
     }),
-    RequestedCopyHlsl: () => {
-      const result = generate(toDomainGraph(model))
+    RequestedCopyShader: () => {
+      const result = generate(toDomainGraph(model), model.shaderTarget)
       if (!result.ok) {
         const first = result.errors[0]
         return {
@@ -2383,12 +2441,21 @@ export const update = (model: Model, message: Message): UpdateReturn =>
           ),
         }
       }
-      return { model, commands: [CopyHlsl({ code: result.code })] }
+      return {
+        model,
+        commands: [
+          CopyShader.make({ code: result.code, target: model.shaderTarget }),
+        ],
+      }
     },
-    CompletedCopyHlsl: () => ({
-      model: withLog(model, 'system', 'HLSL copied to clipboard.'),
+    CompletedCopyShader: ({ target }) => ({
+      model: withLog(
+        model,
+        'system',
+        `${target === 'glsl' ? 'GLSL' : 'HLSL'} copied to clipboard.`,
+      ),
     }),
-    FailedCopyHlsl: ({ reason }) => ({
+    FailedCopyShader: ({ reason }) => ({
       model: withLog(model, 'error', `Copy failed: ${reason}`),
     }),
     RequestedPlay: () => {
@@ -2422,9 +2489,15 @@ export const update = (model: Model, message: Message): UpdateReturn =>
     DismissedPlay: () => ({
       model: modifyFields(model, { play: () => Option.none() }),
     }),
-    ToggledLogPanel: () => ({
-      model: modifyFields(model, { logPanelOpen: () => !model.logPanelOpen }),
-    }),
+    ToggledLogPanel: () => {
+      const open = !model.logPanelOpen
+      return {
+        model: modifyFields(model, {
+          logPanelOpen: () => open,
+          bottomTab: () => (open ? 'logs' : 'hlsl'),
+        }),
+      }
+    },
     PressedClearLogs: () => ({
       model: modifyFields(model, { logs: () => [] }),
     }),
@@ -2433,5 +2506,5 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 
 export const init: () => UpdateReturn = () => ({
   model: emptyModel(),
-  commands: [LoadGraph(), LoadSettings()],
+  commands: [LoadGraph.make(), LoadSettings.make()],
 })
