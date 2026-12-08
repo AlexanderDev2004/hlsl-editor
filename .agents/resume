@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# This repository has no databases, credentials, or tunnels to restore.
+# Keep resume fast: report a broken toolchain instead of installing anything.
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "warning: Node.js is missing; run .agents/setup." >&2
+fi
+if ! command -v pnpm >/dev/null 2>&1; then
+  echo "warning: pnpm is missing; run .agents/setup." >&2
+fi
+if [[ ! -d node_modules/.pnpm ]]; then
+  echo "warning: workspace dependencies are missing; run .agents/setup." >&2
+fi

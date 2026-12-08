@@ -27,3 +27,7 @@ pnpm-debug.log*
 .vite/
 .turbo/
 coverage/
+
+# Amp orb runtime state
+.amp/portals/*
+.amp/in/

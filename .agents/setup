@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+step() {
+  printf '\n[%s] %s\n' "$(date +%H:%M:%S)" "$*"
+}
+
+started=$SECONDS
+
+step "Checking Node.js and pnpm"
+command -v node >/dev/null 2>&1 || {
+  echo "error: Node.js is required but was not found on PATH." >&2
+  exit 1
+}
+command -v pnpm >/dev/null 2>&1 || {
+  echo "error: pnpm is required but was not found on PATH." >&2
+  exit 1
+}
+
+node -e '
+const [major, minor] = process.versions.node.split(".").map(Number);
+if (major < 22 || (major === 22 && minor < 22)) {
+  console.error(`error: Node.js >=22.22.2 is required, found ${process.versions.node}.`);
+  process.exit(1);
+}
+'
+
+expected_pnpm="$(node -p 'require("./package.json").packageManager.replace(/^pnpm@/, "")')"
+actual_pnpm="$(pnpm --version)"
+if [[ "$actual_pnpm" != "$expected_pnpm" ]]; then
+  step "Activating pnpm $expected_pnpm with Corepack (found $actual_pnpm)"
+  corepack enable >/dev/null 2>&1 || true
+  COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack prepare "pnpm@$expected_pnpm" --activate
+  actual_pnpm="$(pnpm --version)"
+  if [[ "$actual_pnpm" != "$expected_pnpm" ]]; then
+    echo "error: pnpm $expected_pnpm is required, found $actual_pnpm." >&2
+    exit 1
+  fi
+fi
+
+printf 'Node %s, pnpm %s\n' "$(node --version)" "$actual_pnpm"
+
+step "Installing workspace dependencies"
+install_started=$SECONDS
+CI=1 pnpm install --frozen-lockfile --prefer-offline --reporter=append-only
+printf 'pnpm install completed in %ss\n' "$((SECONDS - install_started))"
+
+step "Verifying installed tools"
+pnpm --filter web exec vite --version >/dev/null
+
+printf '\nSetup finished in %ss.\n' "$((SECONDS - started))"
