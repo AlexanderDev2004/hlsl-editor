@@ -31,13 +31,26 @@ function enumParam(node: IRNode, key: string, fallback: number): number {
   return numParam(node.params[key], fallback);
 }
 
+// Normal-map unpack in tangent space: RGB maps from [0,1] to [-1,1] and is
+// normalized; alpha passes through untouched. A float4 signature keeps the
+// sampled texel in one expression (no duplicate texture fetch).
+const UNPACK_NORMAL = [
+  "float4 unpackNormal(float4 c)",
+  "{",
+  "    return float4(normalize(c.rgb * 2.0 - 1.0), c.a);",
+  "}",
+  "",
+].join("\n");
+
 // The sRGB→linear transfer used when a 2D sample's Space is Linear, per the
 // sRGB standard (c <= 0.04045 ? c/12.92 : ((c+0.055)/1.055)^2.4). The HLSL
-// ternary applies per component when the condition is a vector.
+// ternary applies per component when the condition is a vector; alpha is
+// preserved.
 const SRGB_TO_LINEAR = [
-  "float3 srgbToLinear(float3 c)",
+  "float4 srgbToLinear(float4 c)",
   "{",
-  "    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);",
+  "    float3 rgb = c.rgb <= 0.04045 ? c.rgb / 12.92 : pow((c.rgb + 0.055) / 1.055, 2.4);",
+  "    return float4(rgb, c.a);",
   "}",
   "",
 ].join("\n");
@@ -95,8 +108,7 @@ function exprFor(ir: GraphIR, node: IRNode): string {
       const sample = `${texName(node)}.Sample(${samplerName(node)}, ${portRef(ir, uv.fromNodeId, uv.fromPort)})`;
       let value = sample;
       if (enumParam(node, "Type", 0) === 1) {
-        // Normal map: unpack from [0,1] back to tangent space [-1,1].
-        value = `normalize(${sample} * 2.0 - 1.0)`;
+        value = `unpackNormal(${value})`;
       }
       if (enumParam(node, "Space", 0) === 1) {
         value = `srgbToLinear(${value})`;
@@ -242,6 +254,7 @@ export function emitHLSL(ir: GraphIR): string {
   let needsLightUniform = false;
   let needsCameraUniforms = false;
   let needsSrgbHelper = false;
+  let needsNormalHelper = false;
   for (const node of ir.nodes) {
     if (node.op === "FragmentOutput") {
       continue;
@@ -261,6 +274,9 @@ export function emitHLSL(ir: GraphIR): string {
     }
     if (node.op === "SampleTexture2D") {
       decls.push(`Texture2D ${texName(node)};`, `SamplerState ${samplerName(node)};`);
+      if (enumParam(node, "Type", 0) === 1) {
+        needsNormalHelper = true;
+      }
       if (enumParam(node, "Space", 0) === 1) {
         needsSrgbHelper = true;
       }
@@ -295,6 +311,9 @@ export function emitHLSL(ir: GraphIR): string {
   }
   if (needsSrgbHelper) {
     preamble.push(SRGB_TO_LINEAR);
+  }
+  if (needsNormalHelper) {
+    preamble.push(UNPACK_NORMAL);
   }
   const out = ir.nodes.find((n) => n.id === ir.outputNodeId);
   if (out === undefined) {

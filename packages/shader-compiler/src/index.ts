@@ -2,6 +2,7 @@ import type { Graph } from "@hlsl-editor/graph";
 import type { HlslType } from "@hlsl-editor/shader-types";
 
 import { err, type CompilerError } from "./errors";
+import { emitGLSL } from "./glsl-gen";
 import { emitHLSL } from "./hlsl-gen";
 import { toIR, type GraphIR } from "./ir";
 import { validate } from "./validate";
@@ -9,22 +10,32 @@ import { validate } from "./validate";
 export * from "./errors";
 export { upstreamPortType, validate } from "./validate";
 export { toIR, type GraphIR, type IRNode } from "./ir";
+export { emitGLSL } from "./glsl-gen";
 export { emitHLSL } from "./hlsl-gen";
+
+export const SHADER_TARGETS = ["hlsl", "glsl"] as const;
+export type ShaderTarget = (typeof SHADER_TARGETS)[number];
+
+export function isShaderTarget(value: string): value is ShaderTarget {
+  return (SHADER_TARGETS as ReadonlyArray<string>).includes(value);
+}
 
 export type GenerateResult =
   | { ok: true; code: string }
   | { ok: false; errors: Array<CompilerError> };
 
-// Dependency-based generation: validate -> IR -> HLSL.
-// Invalid graphs produce errors, never misleading code.
-export function generate(graph: Graph): GenerateResult {
+// Dependency-based generation: validate -> IR -> target emitter.
+// Invalid graphs produce errors, never misleading code. HLSL stays the
+// default so existing callers keep their output unchanged.
+export function generate(graph: Graph, target: ShaderTarget = "hlsl"): GenerateResult {
   const errors = validate(graph);
   if (errors.length > 0) {
     return { ok: false, errors };
   }
   try {
     const ir = toIR(graph);
-    return { ok: true, code: emitHLSL(ir) };
+    const code = target === "glsl" ? emitGLSL(ir) : emitHLSL(ir);
+    return { ok: true, code };
   } catch (e) {
     return {
       ok: false,

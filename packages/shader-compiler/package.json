@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@hlsl-editor/glsl": "workspace:*",
     "@hlsl-editor/graph": "workspace:*",
     "@hlsl-editor/hlsl": "workspace:*",
     "@hlsl-editor/shader-nodes": "workspace:*",

@@ -559,9 +559,8 @@ describe("texture sampling", () => {
     const res = generate(sampleGraph({ Type: 1, Space: 0 }));
     expect(res.ok).toBe(true);
     if (res.ok) {
-      expect(res.code).toContain(
-        "float4 _1 = normalize(Tex1.Sample(sampler_Tex1, _0) * 2.0 - 1.0);",
-      );
+      expect(res.code).toContain("float4 unpackNormal(float4 c)");
+      expect(res.code).toContain("float4 _1 = unpackNormal(Tex1.Sample(sampler_Tex1, _0));");
     }
   });
 
@@ -569,9 +568,18 @@ describe("texture sampling", () => {
     const res = generate(sampleGraph({ Type: 0, Space: 1 }));
     expect(res.ok).toBe(true);
     if (res.ok) {
-      expect(res.code).toContain("float3 srgbToLinear(float3 c)");
+      expect(res.code).toContain("float4 srgbToLinear(float4 c)");
       expect(res.code.match(/srgbToLinear\(/g)?.length).toBe(2);
       expect(res.code).toContain("srgbToLinear(Tex1.Sample(sampler_Tex1, _0));");
+    }
+  });
+
+  test("Normal + Linear composes both helpers without losing alpha", () => {
+    const res = generate(sampleGraph({ Type: 1, Space: 1 }));
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.code).toContain("srgbToLinear(unpackNormal(Tex1.Sample(sampler_Tex1, _0)));");
+      expect(res.code).toContain("return float4(rgb, c.a);");
     }
   });
 
