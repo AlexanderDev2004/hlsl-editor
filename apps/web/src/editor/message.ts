@@ -2,6 +2,7 @@
 // something that happened. Verb-first past-tense names, no NoOp.
 
 import { Schema } from 'effect'
+
 import { UiSchema } from '@effect/ui'
 
 export const Message = UiSchema.TaggedEnum({
@@ -19,6 +20,8 @@ export const Message = UiSchema.TaggedEnum({
   ClearedSearch: {},
   ChangedZoom: { valueText: Schema.String },
   ChangedShaderTarget: { target: Schema.String },
+  ChangedPreviewMesh: { mesh: Schema.String },
+  ChangedEditorMode: { mode: Schema.String },
   StartedNodeDrag: {
     nodeId: Schema.String,
     x: Schema.Number,

@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "nodes": [
+    { "id": "n1", "type": "UV", "position": { "x": 200, "y": 260 }, "params": {} },
+    {
+      "id": "n2",
+      "type": "Float2",
+      "position": { "x": 200, "y": 420 },
+      "params": { "x": 5, "y": 5 }
+    },
+    { "id": "n3", "type": "Multiply", "position": { "x": 420, "y": 320 }, "params": {} },
+    { "id": "n4", "type": "Frac", "position": { "x": 620, "y": 320 }, "params": {} },
+    {
+      "id": "n5",
+      "type": "Float2",
+      "position": { "x": 420, "y": 500 },
+      "params": { "x": 0.5, "y": 0.5 }
+    },
+    { "id": "n6", "type": "Subtract", "position": { "x": 820, "y": 380 }, "params": {} },
+    { "id": "n7", "type": "Length", "position": { "x": 1020, "y": 380 }, "params": {} },
+    {
+      "id": "n8",
+      "type": "Float",
+      "position": { "x": 1020, "y": 500 },
+      "params": { "value": 0.3 }
+    },
+    { "id": "n9", "type": "Step", "position": { "x": 1200, "y": 420 }, "params": {} },
+    { "id": "n10", "type": "FragmentOutput", "position": { "x": 1400, "y": 420 }, "params": {} }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": { "nodeId": "n1", "port": "out" },
+      "target": { "nodeId": "n3", "port": "a" }
+    },
+    {
+      "id": "e2",
+      "source": { "nodeId": "n2", "port": "out" },
+      "target": { "nodeId": "n3", "port": "b" }
+    },
+    {
+      "id": "e3",
+      "source": { "nodeId": "n3", "port": "out" },
+      "target": { "nodeId": "n4", "port": "in" }
+    },
+    {
+      "id": "e4",
+      "source": { "nodeId": "n5", "port": "out" },
+      "target": { "nodeId": "n6", "port": "a" }
+    },
+    {
+      "id": "e5",
+      "source": { "nodeId": "n4", "port": "out" },
+      "target": { "nodeId": "n6", "port": "b" }
+    },
+    {
+      "id": "e6",
+      "source": { "nodeId": "n6", "port": "out" },
+      "target": { "nodeId": "n7", "port": "in" }
+    },
+    {
+      "id": "e7",
+      "source": { "nodeId": "n7", "port": "out" },
+      "target": { "nodeId": "n9", "port": "edge" }
+    },
+    {
+      "id": "e8",
+      "source": { "nodeId": "n8", "port": "out" },
+      "target": { "nodeId": "n9", "port": "x" }
+    },
+    {
+      "id": "e9",
+      "source": { "nodeId": "n9", "port": "out" },
+      "target": { "nodeId": "n10", "port": "color" }
+    }
+  ],
+  "outputNodeId": "n10"
+}

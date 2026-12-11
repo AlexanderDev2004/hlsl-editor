@@ -36,6 +36,7 @@ type Tag =
   | 'b'
   | 'br'
   | 'button'
+  | 'canvas'
   | 'circle'
   | 'defs'
   | 'div'
@@ -58,6 +59,7 @@ type Tag =
   | 'stop'
   | 'svg'
   | 'text'
+  | 'textarea'
   | 'ul'
 
 type AttrFn<Message> = (value: string) => Attribute<Message>
@@ -353,6 +355,7 @@ export function legacyH<Message>(
     'b',
     'br',
     'button',
+    'canvas',
     'circle',
     'defs',
     'div',
@@ -375,6 +378,7 @@ export function legacyH<Message>(
     'stop',
     'svg',
     'text',
+    'textarea',
     'ul',
   ]
 

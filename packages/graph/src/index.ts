@@ -21,12 +21,14 @@ export interface Port {
   defaultValue?: number | Array<number>;
 }
 
+export type ParamValue = number | Array<number> | string;
+
 export interface GraphNode {
   id: string;
   type: string;
   position: Vec2;
   ports: Array<Port>;
-  params: Record<string, number | Array<number>>;
+  params: Record<string, ParamValue>;
 }
 
 export interface EdgeEndpoint {
@@ -110,12 +112,7 @@ export function setNodePosition(graph: Graph, nodeId: string, position: Vec2): G
   };
 }
 
-export function setNodeParam(
-  graph: Graph,
-  nodeId: string,
-  key: string,
-  value: number | Array<number>,
-): Graph {
+export function setNodeParam(graph: Graph, nodeId: string, key: string, value: ParamValue): Graph {
   return {
     ...graph,
     nodes: graph.nodes.map((n) =>

@@ -1,10 +1,12 @@
 import { type Command, Head, View } from '@effect/ui'
 import { Html } from '@effect/ui/html'
+import { generate } from '@hlsl-editor/shader-compiler'
 
 import { LoadGraph, LoadSettings } from './commands'
 import { legacyH } from './legacy-html'
 import { Message } from './message'
-import { Model, emptyModel } from './model'
+import { Model, emptyModel, toDomainGraph } from './model'
+import { syncPreview } from './preview'
 import { subscriptions } from './subscriptions'
 import { update } from './update'
 import { view } from './view'
@@ -21,6 +23,10 @@ export const App = Html.component({
     for (const command of result.commands ?? []) {
       step = step.run(command as Command.Command<Message>)
     }
+    // The viewport always renders GLSL (WebGL2), independently of the
+    // selected code-panel target. Invalid graphs keep the last good shader.
+    const preview = generate(toDomainGraph(result.model), 'glsl')
+    syncPreview(preview.ok ? preview.code : null, result.model.previewMesh)
     return step
   },
   subscriptions: ({ model }) => subscriptions(model),

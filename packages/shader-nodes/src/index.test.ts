@@ -9,11 +9,17 @@ describe("shader-nodes", () => {
       "Float2",
       "Float3",
       "Float4",
+      "UV",
+      "Time",
       "Add",
       "Subtract",
       "Multiply",
       "Divide",
       "DotProduct",
+      "Frac",
+      "Length",
+      "Step",
+      "Custom",
       "Split",
       "Combine",
       "Reroute",
@@ -24,6 +30,7 @@ describe("shader-nodes", () => {
       "SampleTexture2D",
       "SampleCubemap",
       "NormalVector",
+      "WorldPosition",
       "MainLightDirection",
       "Camera",
     ] as const) {
@@ -45,11 +52,19 @@ describe("shader-nodes", () => {
 
   test("dot always reduces to float; samples and scene inputs are fixed-width", () => {
     expect(resolveOutputType("DotProduct", { a: "float3", b: "float3" })).toBe("float");
+    expect(resolveOutputType("Frac", { in: "float2" })).toBe("float2");
+    expect(resolveOutputType("Frac", {})).toBeNull();
+    expect(resolveOutputType("Length", {})).toBe("float");
+    expect(resolveOutputType("Step", {})).toBe("float");
+    expect(resolveOutputType("Custom", {})).toBe("float");
     expect(resolveOutputType("Preview", { in: "float3" })).toBe("float3");
     expect(resolveOutputType("Preview", {})).toBeNull();
     expect(resolveOutputType("SampleTexture2D", {})).toBe("float4");
     expect(resolveOutputType("SampleCubemap", {})).toBe("float4");
+    expect(resolveOutputType("UV", {})).toBe("float2");
+    expect(resolveOutputType("Time", {})).toBe("float");
     expect(resolveOutputType("NormalVector", {})).toBe("float3");
+    expect(resolveOutputType("WorldPosition", {})).toBe("float3");
     expect(resolveOutputType("MainLightDirection", {})).toBe("float3");
     expect(resolveOutputType("Camera", {})).toBe("float3");
   });

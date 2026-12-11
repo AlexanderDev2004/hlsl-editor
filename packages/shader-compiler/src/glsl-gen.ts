@@ -2,6 +2,7 @@
 // Same IR as the HLSL emitter, so both languages share validation and graph
 // semantics. Same IR -> byte-identical code.
 
+import type { ParamValue } from "@hlsl-editor/graph";
 import { floatLit, glslType, splatCtor, swizzleRead, vecCtor } from "@hlsl-editor/glsl";
 import type { HlslType } from "@hlsl-editor/shader-types";
 
@@ -15,12 +16,41 @@ const MATH_OP: Record<string, string> = {
 };
 
 const CAMERA_POSITION = "uCameraPosition";
-const CAMERA_DIRECTION = "uCameraDirection";
-const NORMAL_VECTOR = "uNormalVector";
 const WORLD_TO_OBJECT = "uWorldToObject";
 const MAIN_LIGHT_DIRECTION = "uMainLightDirection";
+const TIME = "uTime";
+const STAGE_UV = "vUv";
+const STAGE_WORLD_NORMAL = "vWorldNormal";
+const STAGE_WORLD_POSITION = "vWorldPosition";
+const CUSTOM_INPUTS = ["in0", "in1", "in2", "in3"] as const;
 
-function numParam(value: number | Array<number> | undefined, fallback: number): number {
+function customFunctionName(node: IRNode): string {
+  return `customNode_${node.variable.replace(/[^A-Za-z0-9]/g, "")}`;
+}
+
+function indentBlock(code: string, indent: string): string {
+  return code
+    .split("\n")
+    .map((line) => (line.length === 0 ? "" : `${indent}${line}`))
+    .join("\n");
+}
+
+// Custom node inputs are float4 so any port can accept float..float4; widen
+// scalar/vector sources at the call site.
+function toVec4(expr: string, from: HlslType): string {
+  if (from === "float4") {
+    return expr;
+  }
+  if (from === "float3") {
+    return `vec4(${expr}, 0.0)`;
+  }
+  if (from === "float2") {
+    return `vec4(${expr}, 0.0, 0.0)`;
+  }
+  return `vec4(${expr})`;
+}
+
+function numParam(value: ParamValue | undefined, fallback: number): number {
   return typeof value === "number" ? value : fallback;
 }
 
@@ -85,6 +115,12 @@ function exprFor(ir: GraphIR, node: IRNode): string {
       const w = floatLit(numParam(node.params["w"], 0));
       return vecCtor("vec4", [x, y, z, w]);
     }
+    case "UV":
+      return STAGE_UV;
+    case "Time":
+      return TIME;
+    case "WorldPosition":
+      return STAGE_WORLD_POSITION;
     case "Add":
     case "Subtract":
     case "Multiply":
@@ -106,12 +142,41 @@ function exprFor(ir: GraphIR, node: IRNode): string {
       }
       return `dot(${portRef(ir, a.fromNodeId, a.fromPort)}, ${portRef(ir, b.fromNodeId, b.fromPort)})`;
     }
-    case "SampleTexture2D": {
-      const uv = node.inputs["UV"];
-      if (uv === undefined) {
+    case "Frac": {
+      const src = node.inputs["in"];
+      if (src === undefined) {
         throw new Error(`Missing input for ${node.id}`);
       }
-      const sample = `texture(${texName(node)}, ${portRef(ir, uv.fromNodeId, uv.fromPort)})`;
+      return `fract(${portRef(ir, src.fromNodeId, src.fromPort)})`;
+    }
+    case "Length": {
+      const src = node.inputs["in"];
+      if (src === undefined) {
+        throw new Error(`Missing input for ${node.id}`);
+      }
+      return `length(${portRef(ir, src.fromNodeId, src.fromPort)})`;
+    }
+    case "Step": {
+      const edge = node.inputs["edge"];
+      const x = node.inputs["x"];
+      if (edge === undefined || x === undefined) {
+        throw new Error(`Missing inputs for ${node.id}`);
+      }
+      return `step(${portRef(ir, edge.fromNodeId, edge.fromPort)}, ${portRef(ir, x.fromNodeId, x.fromPort)})`;
+    }
+    case "Custom": {
+      const args = CUSTOM_INPUTS.map((name) => {
+        const input = node.inputs[name];
+        return input === undefined
+          ? "vec4(0.0)"
+          : toVec4(portRef(ir, input.fromNodeId, input.fromPort), input.fromType);
+      });
+      return `${customFunctionName(node)}(${args.join(", ")})`;
+    }
+    case "SampleTexture2D": {
+      const uv = node.inputs["UV"];
+      const uvExpr = uv === undefined ? STAGE_UV : portRef(ir, uv.fromNodeId, uv.fromPort);
+      const sample = `texture(${texName(node)}, ${uvExpr})`;
       let value = sample;
       if (enumParam(node, "Type", 0) === 1) {
         value = `unpackNormal(${value})`;
@@ -131,10 +196,11 @@ function exprFor(ir: GraphIR, node: IRNode): string {
     case "NormalVector":
       // Object-space: the host supplies uWorldToObject in GLSL's column-major
       // convention, so a plain matrix-vector product is the same transform the
-      // HLSL emitter expresses with mul().
+      // HLSL emitter expresses with mul(). The normal itself is per-fragment,
+      // interpolated from the vertex stage.
       return enumParam(node, "Space", 1) === 0
-        ? `normalize(mat3(${WORLD_TO_OBJECT}) * ${NORMAL_VECTOR})`
-        : `normalize(${NORMAL_VECTOR})`;
+        ? `normalize(mat3(${WORLD_TO_OBJECT}) * ${STAGE_WORLD_NORMAL})`
+        : `normalize(${STAGE_WORLD_NORMAL})`;
     case "MainLightDirection":
       return `normalize(${MAIN_LIGHT_DIRECTION})`;
     case "Camera":
@@ -202,7 +268,9 @@ export function portRef(ir: GraphIR, fromNodeId: string, fromPort: string): stri
       return CAMERA_POSITION;
     }
     if (fromPort === "Direction") {
-      return `normalize(${CAMERA_DIRECTION})`;
+      // View direction, not the camera's forward axis: this is what fresnel
+      // and rim-light graphs need.
+      return `normalize(${CAMERA_POSITION} - ${STAGE_WORLD_POSITION})`;
     }
     throw new Error(`Invalid Camera port: ${fromPort}`);
   }
@@ -239,12 +307,16 @@ function withSplat(varExpr: string, from: HlslType, to: HlslType): string {
 export function emitGLSL(ir: GraphIR): string {
   const lines: Array<string> = [];
   const decls: Array<string> = [];
-  let needsNormalUniform = false;
+  let needsUv = false;
+  let needsWorldNormal = false;
+  let needsWorldPosition = false;
   let needsObjectTransform = false;
   let needsLightUniform = false;
-  let needsCameraUniforms = false;
+  let needsCameraPosition = false;
+  let needsTime = false;
   let needsSrgbHelper = false;
   let needsNormalHelper = false;
+  const customHelpers: Array<string> = [];
   for (const node of ir.nodes) {
     if (node.op === "FragmentOutput") {
       continue;
@@ -257,11 +329,15 @@ export function emitGLSL(ir: GraphIR): string {
       continue;
     }
     if (node.op === "Camera") {
-      needsCameraUniforms = true;
+      needsCameraPosition = true;
+      needsWorldPosition = true;
       continue;
     }
     if (node.op === "SampleTexture2D") {
       decls.push(`uniform sampler2D ${texName(node)};`);
+      if (node.inputs["UV"] === undefined) {
+        needsUv = true;
+      }
       if (enumParam(node, "Type", 0) === 1) {
         needsNormalHelper = true;
       }
@@ -271,26 +347,50 @@ export function emitGLSL(ir: GraphIR): string {
     } else if (node.op === "SampleCubemap") {
       decls.push(`uniform samplerCube ${texName(node)};`);
     } else if (node.op === "NormalVector") {
-      needsNormalUniform = true;
+      needsWorldNormal = true;
       if (enumParam(node, "Space", 1) === 0) {
         needsObjectTransform = true;
       }
+    } else if (node.op === "WorldPosition") {
+      needsWorldPosition = true;
+    } else if (node.op === "UV") {
+      needsUv = true;
+    } else if (node.op === "Time") {
+      needsTime = true;
     } else if (node.op === "MainLightDirection") {
       needsLightUniform = true;
     }
+    if (node.op === "Custom") {
+      const code = node.params["glsl"];
+      if (typeof code !== "string" || code.trim() === "") {
+        throw new Error(`Custom node ${node.id} has no GLSL code.`);
+      }
+      customHelpers.push(
+        `float ${customFunctionName(node)}(vec4 in0, vec4 in1, vec4 in2, vec4 in3)\n{\n${indentBlock(code, "    ")}\n}`,
+      );
+    }
     lines.push(`${glslType(node.outType)} ${variableOf(node)} = ${exprFor(ir, node)};`);
   }
-  if (needsCameraUniforms) {
-    decls.push(`uniform vec3 ${CAMERA_POSITION};`, `uniform vec3 ${CAMERA_DIRECTION};`);
+  if (needsUv) {
+    decls.push(`in vec2 ${STAGE_UV};`);
   }
-  if (needsNormalUniform) {
-    decls.push(`uniform vec3 ${NORMAL_VECTOR};`);
+  if (needsWorldNormal) {
+    decls.push(`in vec3 ${STAGE_WORLD_NORMAL};`);
+  }
+  if (needsWorldPosition) {
+    decls.push(`in vec3 ${STAGE_WORLD_POSITION};`);
+  }
+  if (needsCameraPosition) {
+    decls.push(`uniform vec3 ${CAMERA_POSITION};`);
   }
   if (needsObjectTransform) {
     decls.push(`uniform mat4 ${WORLD_TO_OBJECT};`);
   }
   if (needsLightUniform) {
     decls.push(`uniform vec3 ${MAIN_LIGHT_DIRECTION};`);
+  }
+  if (needsTime) {
+    decls.push(`uniform float ${TIME};`);
   }
   const out = ir.nodes.find((n) => n.id === ir.outputNodeId);
   if (out === undefined) {
@@ -307,6 +407,9 @@ export function emitGLSL(ir: GraphIR): string {
   }
   if (needsNormalHelper) {
     preamble.push(UNPACK_NORMAL);
+  }
+  if (customHelpers.length > 0) {
+    preamble.push(...customHelpers, "");
   }
   preamble.push("out vec4 fragColor;", "");
   return [...preamble, "void main()", "{", ...body, "}", ""].join("\n");

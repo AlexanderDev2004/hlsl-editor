@@ -423,6 +423,86 @@ describe("evaluation", () => {
     }
   });
 
+  test("frac evaluates the fractional part", () => {
+    let g = createGraph();
+    g = addNode(g, floatNode("a", 1.25));
+    g = addNode(g, createNodeOfType("Frac", "frac", { x: 100, y: 0 }, {}));
+    g = addNode(g, outputNode("out"));
+    g = addEdge(g, {
+      id: "e1",
+      source: { nodeId: "a", port: "out" },
+      target: { nodeId: "frac", port: "in" },
+    });
+    g = addEdge(g, {
+      id: "e2",
+      source: { nodeId: "frac", port: "out" },
+      target: { nodeId: "out", port: "color" },
+    });
+    const res = evaluateGraph(g);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.color).toEqual([0.25, 0.25, 0.25, 0.25]);
+    }
+  });
+
+  test("length evaluates the vector magnitude", () => {
+    let g = createGraph();
+    g = addNode(g, createNodeOfType("Float2", "v", { x: 0, y: 0 }, { x: 3, y: 4 }));
+    g = addNode(g, createNodeOfType("Length", "len", { x: 100, y: 0 }, {}));
+    g = addNode(g, outputNode("out"));
+    g = addEdge(g, {
+      id: "e1",
+      source: { nodeId: "v", port: "out" },
+      target: { nodeId: "len", port: "in" },
+    });
+    g = addEdge(g, {
+      id: "e2",
+      source: { nodeId: "len", port: "out" },
+      target: { nodeId: "out", port: "color" },
+    });
+    const res = evaluateGraph(g);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.color).toEqual([5, 5, 5, 5]);
+    }
+  });
+
+  test("step returns 1 at or above the edge, otherwise 0", () => {
+    const build = (edge: number, x: number) => {
+      let g = createGraph();
+      g = addNode(g, floatNode("edge", edge));
+      g = addNode(g, floatNode("x", x));
+      g = addNode(g, createNodeOfType("Step", "step", { x: 100, y: 0 }, {}));
+      g = addNode(g, outputNode("out"));
+      g = addEdge(g, {
+        id: "e1",
+        source: { nodeId: "edge", port: "out" },
+        target: { nodeId: "step", port: "edge" },
+      });
+      g = addEdge(g, {
+        id: "e2",
+        source: { nodeId: "x", port: "out" },
+        target: { nodeId: "step", port: "x" },
+      });
+      g = addEdge(g, {
+        id: "e3",
+        source: { nodeId: "step", port: "out" },
+        target: { nodeId: "out", port: "color" },
+      });
+      return g;
+    };
+    const inside = evaluateGraph(build(0.3, 0.5));
+    expect(inside.ok).toBe(true);
+    if (inside.ok) {
+      expect(inside.color).toEqual([1, 1, 1, 1]);
+    }
+    const outside = evaluateGraph(build(0.7, 0.5));
+    expect(outside.ok).toBe(true);
+    if (outside.ok) {
+      expect(outside.color).toEqual([0, 0, 0, 0]);
+    }
+  });
+
   test("invalid graph produces no value", () => {
     const g = addNode(createGraph(), floatNode("a", 1));
     const res = evaluateGraph(g);
@@ -667,8 +747,8 @@ describe("scene inputs", () => {
     const res = generate(sceneGraph("NormalVector"));
     expect(res.ok).toBe(true);
     if (res.ok) {
-      expect(res.code).toContain("float3 _NormalVector;");
-      expect(res.code).toContain("float3 _0 = normalize(_NormalVector);");
+      expect(res.code).toContain("float4 main(float3 _WorldNormal : NORMAL) : SV_Target");
+      expect(res.code).toContain("float3 _0 = normalize(_WorldNormal);");
       expect(res.code).toContain("float3 _1 = _0;");
       expect(res.code).toContain("float4 _2 = float4(_1.x, _1.x, _1.x, _1.x);");
       expect(res.code).not.toContain("_WorldToObject");
@@ -680,7 +760,7 @@ describe("scene inputs", () => {
     expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.code).toContain("float4x4 _WorldToObject;");
-      expect(res.code).toContain("normalize(mul((float3x3) _WorldToObject, _NormalVector))");
+      expect(res.code).toContain("normalize(mul((float3x3) _WorldToObject, _WorldNormal))");
     }
   });
 
@@ -712,7 +792,7 @@ describe("scene inputs", () => {
     expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.code).toContain("float3 _CameraPosition;");
-      expect(res.code).toContain("float3 _CameraDirection;");
+      expect(res.code).toContain("float4 main(float3 _WorldPosition : TEXCOORD1) : SV_Target");
       // The Split variable aliases the raw position uniform.
       expect(res.code).toContain("float3 _0 = _CameraPosition;");
       expect(res.code).toContain("float4 _1 = float4(_0.x, _0.x, _0.x, _0.x);");
@@ -737,7 +817,87 @@ describe("scene inputs", () => {
     const res = generate(g);
     expect(res.ok).toBe(true);
     if (res.ok) {
-      expect(res.code).toContain("float3 _0 = normalize(_CameraDirection);");
+      expect(res.code).toContain("float3 _0 = normalize(_CameraPosition - _WorldPosition);");
+    }
+  });
+
+  test("UV becomes a TEXCOORD0 entry-point input", () => {
+    let g = createGraph();
+    g = addNode(g, createNodeOfType("UV", "uv", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("Split", "split", { x: 0, y: 0 }, {}));
+    g = addNode(g, outputNode("out"));
+    g = addEdge(g, {
+      id: "e1",
+      source: { nodeId: "uv", port: "out" },
+      target: { nodeId: "split", port: "in" },
+    });
+    g = addEdge(g, {
+      id: "e2",
+      source: { nodeId: "split", port: "x" },
+      target: { nodeId: "out", port: "color" },
+    });
+    const res = generate(g);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.code).toContain("float4 main(float2 _Uv : TEXCOORD0) : SV_Target");
+      expect(res.code).toContain("float2 _0 = _Uv;");
+    }
+  });
+
+  test("Time is a host-updated uniform", () => {
+    let g = createGraph();
+    g = addNode(g, createNodeOfType("Time", "time", { x: 0, y: 0 }, {}));
+    g = addNode(g, outputNode("out"));
+    g = addEdge(g, {
+      id: "e1",
+      source: { nodeId: "time", port: "out" },
+      target: { nodeId: "out", port: "color" },
+    });
+    const res = generate(g);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.code).toContain("float _Time;");
+      expect(res.code).toContain("float _0 = _Time;");
+    }
+  });
+
+  test("World Position becomes a TEXCOORD1 entry-point input", () => {
+    let g = createGraph();
+    g = addNode(g, createNodeOfType("WorldPosition", "pos", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("Split", "split", { x: 0, y: 0 }, {}));
+    g = addNode(g, outputNode("out"));
+    g = addEdge(g, {
+      id: "e1",
+      source: { nodeId: "pos", port: "out" },
+      target: { nodeId: "split", port: "in" },
+    });
+    g = addEdge(g, {
+      id: "e2",
+      source: { nodeId: "split", port: "x" },
+      target: { nodeId: "out", port: "color" },
+    });
+    const res = generate(g);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.code).toContain("float4 main(float3 _WorldPosition : TEXCOORD1) : SV_Target");
+      expect(res.code).toContain("float3 _0 = _WorldPosition;");
+    }
+  });
+
+  test("texture sampling defaults to UV0 when UV is unconnected", () => {
+    let g = createGraph();
+    g = addNode(g, createNodeOfType("SampleTexture2D", "tex", { x: 0, y: 0 }, {}));
+    g = addNode(g, outputNode("out"));
+    g = addEdge(g, {
+      id: "e1",
+      source: { nodeId: "tex", port: "RGBA" },
+      target: { nodeId: "out", port: "color" },
+    });
+    const res = generate(g);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.code).toContain("float4 main(float2 _Uv : TEXCOORD0) : SV_Target");
+      expect(res.code).toContain("Tex0.Sample(sampler_Tex0, _Uv)");
     }
   });
 
@@ -760,6 +920,109 @@ describe("scene inputs", () => {
     expect(ev.ok).toBe(false);
     if (!ev.ok) {
       expect(ev.errors[0]?.message).toContain("bound by the engine");
+    }
+  });
+});
+
+describe("tiling grid", () => {
+  test("HLSL uses frac, length, and step for the renderBucket grid", () => {
+    const link = (id: string, from: string, fromPort: string, to: string, toPort: string) => ({
+      id,
+      source: { nodeId: from, port: fromPort },
+      target: { nodeId: to, port: toPort },
+    });
+    let g = createGraph();
+    g = addNode(g, createNodeOfType("UV", "uv", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("Float2", "grid", { x: 0, y: 0 }, { x: 5, y: 5 }));
+    g = addNode(g, createNodeOfType("Multiply", "mul", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("Frac", "frac", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("Float2", "center", { x: 0, y: 0 }, { x: 0.5, y: 0.5 }));
+    g = addNode(g, createNodeOfType("Subtract", "sub", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("Length", "len", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("Float", "radius", { x: 0, y: 0 }, { value: 0.3 }));
+    g = addNode(g, createNodeOfType("Step", "step", { x: 0, y: 0 }, {}));
+    g = addNode(g, outputNode("out"));
+    g = addEdge(g, link("e1", "uv", "out", "mul", "a"));
+    g = addEdge(g, link("e2", "grid", "out", "mul", "b"));
+    g = addEdge(g, link("e3", "mul", "out", "frac", "in"));
+    g = addEdge(g, link("e4", "center", "out", "sub", "a"));
+    g = addEdge(g, link("e5", "frac", "out", "sub", "b"));
+    g = addEdge(g, link("e6", "sub", "out", "len", "in"));
+    g = addEdge(g, link("e7", "len", "out", "step", "edge"));
+    g = addEdge(g, link("e8", "radius", "out", "step", "x"));
+    g = addEdge(g, link("e9", "step", "out", "out", "color"));
+    const res = generate(g);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.code).toContain("float4 main(float2 _Uv : TEXCOORD0) : SV_Target");
+      expect(res.code).toContain("frac(");
+      expect(res.code).toContain("length(");
+      expect(res.code).toContain("step(");
+      expect(res.code).toContain("float2(5.0, 5.0)");
+      expect(res.code).toContain("float2(0.5, 0.5)");
+    }
+  });
+});
+
+describe("custom node", () => {
+  function customGraph(params: Record<string, string | number | Array<number>> = {}) {
+    const link = (id: string, from: string, fromPort: string, to: string, toPort: string) => ({
+      id,
+      source: { nodeId: from, port: fromPort },
+      target: { nodeId: to, port: toPort },
+    });
+    let g = createGraph();
+    g = addNode(g, createNodeOfType("Float2", "uv", { x: 0, y: 0 }, { x: 0.5, y: 0.5 }));
+    g = addNode(g, createNodeOfType("Float2", "center", { x: 0, y: 0 }, { x: 0.5, y: 0.5 }));
+    g = addNode(g, createNodeOfType("Float", "radius", { x: 0, y: 0 }, { value: 0.3 }));
+    g = addNode(g, createNodeOfType("Float2", "grid", { x: 0, y: 0 }, { x: 5, y: 5 }));
+    g = addNode(g, createNodeOfType("Custom", "custom", { x: 0, y: 0 }, params));
+    g = addNode(g, outputNode("out"));
+    g = addEdge(g, link("e1", "uv", "out", "custom", "in0"));
+    g = addEdge(g, link("e2", "center", "out", "custom", "in1"));
+    g = addEdge(g, link("e3", "radius", "out", "custom", "in2"));
+    g = addEdge(g, link("e4", "grid", "out", "custom", "in3"));
+    g = addEdge(g, link("e5", "custom", "out", "out", "color"));
+    return g;
+  }
+
+  test("HLSL emits the helper with the default tiling code", () => {
+    const res = generate(customGraph(), "hlsl");
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.code).toContain("float customNode_");
+      expect(res.code).toContain("float4 in0, float4 in1, float4 in2, float4 in3");
+      expect(res.code).toContain("float d = length(position - frac(uv * gridSize));");
+      expect(res.code).toContain("return d <= radius ? 1.0 : 0.0;");
+    }
+  });
+
+  test("GLSL emits the helper with the default tiling code", () => {
+    const res = generate(customGraph(), "glsl");
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.code).toContain("float customNode_");
+      expect(res.code).toContain("vec4 in0, vec4 in1, vec4 in2, vec4 in3");
+      expect(res.code).toContain("float d = length(position - fract(uv * gridSize));");
+      expect(res.code).toContain("return d <= radius ? 1.0 : 0.0;");
+      expect(res.code).toContain("fract(");
+    }
+  });
+
+  test("a missing target code field is a node-scoped error", () => {
+    const res = generate(customGraph({ glsl: "" }), "glsl");
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors[0]?.message).toContain("no GLSL code");
+      expect(res.errors[0]?.nodeId).toBe("custom");
+    }
+  });
+
+  test("the CPU preview refuses custom code", () => {
+    const ev = evaluateGraph(customGraph());
+    expect(ev.ok).toBe(false);
+    if (!ev.ok) {
+      expect(ev.errors[0]?.message).toContain("arbitrary shader code");
     }
   });
 });

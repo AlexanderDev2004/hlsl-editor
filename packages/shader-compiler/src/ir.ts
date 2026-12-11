@@ -1,7 +1,7 @@
 // Graph IR: UI-free intermediate representation between the graph and
 // the HLSL emitter. Contains no position/selection/viewport state.
 
-import type { Graph } from "@hlsl-editor/graph";
+import type { Graph, ParamValue } from "@hlsl-editor/graph";
 import { incomingEdge } from "@hlsl-editor/graph";
 import {
   isNodeType,
@@ -21,7 +21,7 @@ export interface IRNode {
   outType: HlslType;
   // Ordered input expressions resolved during HLSL emission.
   inputs: Record<string, { fromNodeId: string; fromPort: string; fromType: HlslType }>;
-  params: Record<string, number | Array<number>>;
+  params: Record<string, ParamValue>;
   // Assigned variable name (_0, _1, ...) in deterministic topo order.
   variable: string;
 }
@@ -141,6 +141,9 @@ function inputPortNames(type: NodeType): Array<string> {
     case "Float2":
     case "Float3":
     case "Float4":
+    case "UV":
+    case "Time":
+    case "WorldPosition":
       return [];
     case "Add":
     case "Subtract":
@@ -150,7 +153,13 @@ function inputPortNames(type: NodeType): Array<string> {
       return ["a", "b"];
     case "Split":
     case "Preview":
+    case "Frac":
+    case "Length":
       return ["in"];
+    case "Step":
+      return ["edge", "x"];
+    case "Custom":
+      return ["in0", "in1", "in2", "in3"];
     case "Combine":
       return ["x", "y", "z", "w"];
     case "SampleTexture2D":
@@ -190,7 +199,7 @@ function resolveNodeOutType(graph: Graph, nodeId: string): HlslType {
   }
   // Split/Preview alias the input vector; the variable keeps the vector
   // type so downstream port reads emit swizzles off it.
-  if (node.type === "Split" || node.type === "Preview") {
+  if (node.type === "Split" || node.type === "Preview" || node.type === "Frac") {
     const edge = incomingEdge(graph, nodeId, "in");
     if (edge === undefined) {
       throw new Error(`Cannot resolve output type for ${nodeId}`);
@@ -208,7 +217,13 @@ function resolveNodeOutType(graph: Graph, nodeId: string): HlslType {
     node.type === "SampleTexture2D" ||
     node.type === "SampleCubemap" ||
     node.type === "NormalVector" ||
+    node.type === "WorldPosition" ||
     node.type === "MainLightDirection" ||
+    node.type === "UV" ||
+    node.type === "Time" ||
+    node.type === "Length" ||
+    node.type === "Step" ||
+    node.type === "Custom" ||
     node.type === "Camera"
   ) {
     const resolved = resolveOutputType(node.type, {});

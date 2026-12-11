@@ -1064,6 +1064,29 @@
 /* Viewport */
 .viewport-stage { position: absolute; inset: 0; display: grid; place-items: center; padding-top: 10px; }
 .viewport-toolbar, .viewport-icons, .axis-gizmo, .viewport-label, .viewport-floor { pointer-events: none; }
+.vp-mesh-toggle {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid #4b4b4b;
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(28, 28, 28, 0.88);
+  pointer-events: auto;
+}
+.vp-mesh {
+  height: 19px;
+  flex: none;
+  border: 0;
+  border-right: 1px solid #4b4b4b;
+  background: transparent;
+  color: #b9b9b9;
+  padding: 0 6px;
+  font-size: 9.5px;
+  cursor: pointer;
+}
+.vp-mesh:last-child { border-right: 0; }
+.vp-mesh:hover { background: #333; color: #fff; }
+.vp-mesh.active { background: var(--ue-blue); color: #fff; }
 .viewport-panel .ue-panel-body { position: relative; overflow: hidden; }
 .ue-panel-head .head-tools span { cursor: default; }
 

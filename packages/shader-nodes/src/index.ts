@@ -2,7 +2,7 @@
 // polymorphic math (Add/Sub/Mul/Div) and Combine are resolved by
 // `resolveOutputType` from actual upstream types.
 
-import type { GraphNode, Port, Vec2 } from "@hlsl-editor/graph";
+import type { GraphNode, ParamValue, Port, Vec2 } from "@hlsl-editor/graph";
 import { componentCount, type HlslType } from "@hlsl-editor/shader-types";
 
 export const NODE_TYPES = [
@@ -10,11 +10,17 @@ export const NODE_TYPES = [
   "Float2",
   "Float3",
   "Float4",
+  "UV",
+  "Time",
   "Add",
   "Subtract",
   "Multiply",
   "Divide",
   "DotProduct",
+  "Frac",
+  "Length",
+  "Step",
+  "Custom",
   "Split",
   "Combine",
   "Reroute",
@@ -25,6 +31,7 @@ export const NODE_TYPES = [
   "SampleTexture2D",
   "SampleCubemap",
   "NormalVector",
+  "WorldPosition",
   "MainLightDirection",
   "Camera",
 ] as const;
@@ -52,6 +59,12 @@ export type ParamDef =
       readonly label: string;
       readonly kind: "enum";
       readonly options: ReadonlyArray<EnumOption>;
+    }
+  | {
+      readonly key: string;
+      readonly label: string;
+      readonly kind: "code";
+      readonly language: "hlsl" | "glsl";
     };
 
 export interface NodeDefinition {
@@ -60,7 +73,7 @@ export interface NodeDefinition {
   category: "Input" | "Math" | "Vector" | "Utility" | "Texture" | "Output";
   inputs: Array<PortDef>;
   outputs: Array<PortDef>;
-  defaultParams: Record<string, number | Array<number>>;
+  defaultParams: Record<string, ParamValue>;
   paramDefs?: ReadonlyArray<ParamDef>;
 }
 
@@ -139,6 +152,25 @@ export const NODE_REGISTRY: Record<NodeType, NodeDefinition> = {
     outputs: [{ name: "out", direction: "out", valueType: "float4", required: false }],
     defaultParams: { x: 0, y: 0, z: 0, w: 0 },
   },
+  // Per-fragment UV0 from the vertex stage. Textures and gradients need this;
+  // a uniform alone cannot vary across the surface.
+  UV: {
+    type: "UV",
+    label: "UV",
+    category: "Input",
+    inputs: [],
+    outputs: [{ name: "out", direction: "out", valueType: "float2", required: false }],
+    defaultParams: {},
+  },
+  // Seconds since the preview started. The host binds it every frame.
+  Time: {
+    type: "Time",
+    label: "Time",
+    category: "Input",
+    inputs: [],
+    outputs: [{ name: "out", direction: "out", valueType: "float", required: false }],
+    defaultParams: {},
+  },
   Add: {
     type: "Add",
     label: "Add",
@@ -181,6 +213,116 @@ export const NODE_REGISTRY: Record<NodeType, NodeDefinition> = {
     outputs: [{ name: "out", direction: "out", valueType: "float", required: false }],
     defaultParams: {},
   },
+  // Fractional part, the tiling primitive from the renderBucket HLSL lesson:
+  // frac(UV * gridSize) repeats UV 0..1 in every cell.
+  Frac: {
+    type: "Frac",
+    label: "Frac",
+    category: "Math",
+    inputs: [
+      {
+        name: "in",
+        direction: "in",
+        valueType: "float",
+        required: true,
+        accepts: ["float", "float2", "float3", "float4"],
+      },
+    ],
+    outputs: [{ name: "out", direction: "out", valueType: "float", required: false }],
+    defaultParams: {},
+  },
+  // length(v): scalar distance from the origin. Feed it position - frac(UV)
+  // to get the distance to a cell center.
+  Length: {
+    type: "Length",
+    label: "Length",
+    category: "Vector",
+    inputs: [
+      {
+        name: "in",
+        direction: "in",
+        valueType: "float2",
+        required: true,
+        accepts: ["float2", "float3", "float4"],
+      },
+    ],
+    outputs: [{ name: "out", direction: "out", valueType: "float", required: false }],
+    defaultParams: {},
+  },
+  // step(edge, x) = x >= edge ? 1 : 0. With edge = distance and x = radius the
+  // result is 1 inside the circle, which is the mask the video returns.
+  Step: {
+    type: "Step",
+    label: "Step",
+    category: "Math",
+    inputs: [
+      { name: "edge", direction: "in", valueType: "float", required: true },
+      { name: "x", direction: "in", valueType: "float", required: true },
+    ],
+    outputs: [{ name: "out", direction: "out", valueType: "float", required: false }],
+    defaultParams: {},
+  },
+  // Custom shader code with four float4 inputs and one float output. Two
+  // code fields keep HLSL and GLSL in parity; the viewport compiles GLSL and
+  // the Shader Code panel shows both targets.
+  Custom: {
+    type: "Custom",
+    label: "Custom HLSL",
+    category: "Utility",
+    inputs: [
+      {
+        name: "in0",
+        direction: "in",
+        valueType: "float4",
+        required: false,
+        accepts: ["float", "float2", "float3", "float4"],
+      },
+      {
+        name: "in1",
+        direction: "in",
+        valueType: "float4",
+        required: false,
+        accepts: ["float", "float2", "float3", "float4"],
+      },
+      {
+        name: "in2",
+        direction: "in",
+        valueType: "float4",
+        required: false,
+        accepts: ["float", "float2", "float3", "float4"],
+      },
+      {
+        name: "in3",
+        direction: "in",
+        valueType: "float4",
+        required: false,
+        accepts: ["float", "float2", "float3", "float4"],
+      },
+    ],
+    outputs: [{ name: "out", direction: "out", valueType: "float", required: false }],
+    defaultParams: {
+      hlsl: [
+        "float2 uv = in0.xy;",
+        "float2 position = in1.xy;",
+        "float radius = in2.x;",
+        "float2 gridSize = in3.xy;",
+        "float d = length(position - frac(uv * gridSize));",
+        "return d <= radius ? 1.0 : 0.0;",
+      ].join("\n"),
+      glsl: [
+        "vec2 uv = in0.xy;",
+        "vec2 position = in1.xy;",
+        "float radius = in2.x;",
+        "vec2 gridSize = in3.xy;",
+        "float d = length(position - fract(uv * gridSize));",
+        "return d <= radius ? 1.0 : 0.0;",
+      ].join("\n"),
+    },
+    paramDefs: [
+      { key: "hlsl", label: "HLSL", kind: "code", language: "hlsl" },
+      { key: "glsl", label: "GLSL", kind: "code", language: "glsl" },
+    ],
+  },
   // Debug passthrough (one input, one output) that also shows a live color
   // swatch on the card, mirroring the numeric value flowing through it.
   Preview: {
@@ -198,7 +340,9 @@ export const NODE_REGISTRY: Record<NodeType, NodeDefinition> = {
     type: "SampleTexture2D",
     label: "Sample Texture 2D",
     category: "Texture",
-    inputs: [{ name: "UV", direction: "in", valueType: "float2", required: true }],
+    // UV is optional: leaving it unconnected samples UV0, which is what a
+    // material editor user expects when they drop a texture node.
+    inputs: [{ name: "UV", direction: "in", valueType: "float2", required: false }],
     outputs: [
       { name: "RGBA", direction: "out", valueType: "float4", required: false },
       { name: "R", direction: "out", valueType: "float", required: false },
@@ -277,6 +421,16 @@ export const NODE_REGISTRY: Record<NodeType, NodeDefinition> = {
   MainLightDirection: {
     type: "MainLightDirection",
     label: "Main Light Direction",
+    category: "Input",
+    inputs: [],
+    outputs: [{ name: "out", direction: "out", valueType: "float3", required: false }],
+    defaultParams: {},
+  },
+  // World-space fragment position from the vertex stage. Useful for
+  // distance falloff, triplanar mapping, and view-dependent effects.
+  WorldPosition: {
+    type: "WorldPosition",
+    label: "World Position",
     category: "Input",
     inputs: [],
     outputs: [{ name: "out", direction: "out", valueType: "float3", required: false }],
@@ -387,7 +541,7 @@ export function createNodeOfType(
   type: NodeType,
   id: string,
   position: Vec2,
-  params: Record<string, number | Array<number>>,
+  params: Record<string, ParamValue>,
 ): GraphNode {
   const def = NODE_REGISTRY[type];
   return {
@@ -413,6 +567,10 @@ export function resolveOutputType(
       return "float3";
     case "Float4":
       return "float4";
+    case "UV":
+      return "float2";
+    case "Time":
+      return "float";
     case "Add":
     case "Subtract":
     case "Multiply":
@@ -438,6 +596,13 @@ export function resolveOutputType(
     case "DotProduct":
       // dot() always reduces to a scalar.
       return "float";
+    case "Frac":
+      return inputTypes["in"] ?? null;
+    case "Length":
+    case "Step":
+      return "float";
+    case "Custom":
+      return "float";
     case "Preview":
       return inputTypes["in"] ?? null;
     case "SampleTexture2D":
@@ -445,6 +610,7 @@ export function resolveOutputType(
       // Primary RGBA output; R/G/B/A read off the same float4 variable.
       return "float4";
     case "NormalVector":
+    case "WorldPosition":
     case "MainLightDirection":
     case "Camera":
       return "float3";

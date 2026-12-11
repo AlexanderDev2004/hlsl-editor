@@ -55,3 +55,342 @@
     -8px 0;
   background-color: #0a0c10;
 }
+
+/* Live WebGL material viewport. The canvas fills the Unreal viewport stage;
+   the surrounding chrome (toolbar, labels, gizmo) stays above it. */
+.viewport-stage {
+  padding-top: 0;
+}
+
+.preview-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+  background: radial-gradient(
+    ellipse at 50% 32%,
+    #555 0%,
+    #383838 42%,
+    #232323 100%
+  );
+}
+
+.preview-canvas:active {
+  cursor: grabbing;
+}
+
+.viewport-error {
+  position: absolute;
+  z-index: 4;
+  left: 8px;
+  right: 8px;
+  bottom: 26px;
+  display: none;
+  padding: 6px 8px;
+  border: 1px solid #7a2f2f;
+  border-radius: 2px;
+  background: rgba(56, 15, 15, 0.92);
+  color: #ffd7d7;
+  font-size: 9.5px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+}
+
+.viewport-error.visible {
+  display: block;
+}
+
+.viewport-label {
+  position: static;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 9px;
+  text-shadow: 0 1px 2px #000;
+}
+
+.viewport-meta {
+  position: absolute;
+  z-index: 4;
+  top: 31px;
+  left: 6px;
+  right: 6px;
+  height: 23px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 2px;
+  background: rgba(18, 20, 24, 0.84);
+  pointer-events: none;
+}
+
+.viewport-live {
+  margin-left: auto;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 8.5px;
+  text-shadow: 0 1px 2px #000;
+}
+
+/* Custom node code fields in the Details inspector. */
+.param-code {
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  padding: 6px 8px;
+  border: 1px solid #232a36;
+  border-radius: 6px;
+  background: #12151c;
+  color: #e5e5e5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1.45;
+  outline: none;
+}
+
+.param-code:focus {
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
+/* Workspace modes: Nodes, Split (graph + code), Code. */
+.workspace-mode {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 6px;
+  padding-left: 8px;
+  border-left: 1px solid #363636;
+}
+
+.workspace-mode-label {
+  color: #858585;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+
+.workspace-mode .ue-seg button {
+  padding: 3px 6px;
+}
+
+.workspace-mode .ue-seg button.active {
+  background: #2f6fa8;
+  color: #fff;
+}
+
+.ue-main.mode-split {
+  grid-template-columns: 210px minmax(0, 1fr) minmax(320px, 0.9fr) 208px;
+}
+
+.ue-main.mode-split .graph-panel {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.ue-main.mode-split .ue-bottom {
+  grid-column: 2 / span 2;
+  grid-row: 2;
+}
+
+.ue-main.mode-split .palette-panel {
+  grid-column: 4;
+  grid-row: 1 / span 2;
+}
+
+.ue-main.mode-code {
+  grid-template-columns: 210px minmax(0, 1fr);
+}
+
+.ue-main.mode-code .code-panel {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.ue-main.mode-code .ue-bottom {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.code-panel {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #161616;
+  border-left: 1px solid #333;
+}
+
+.code-workspace-head {
+  height: 31px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  background: #232323;
+  border-bottom: 1px solid #383838;
+  color: #bdbdbd;
+  font-size: 10.5px;
+}
+
+.code-workspace-title {
+  color: #e0e0e0;
+  font-weight: 600;
+}
+
+.code-workspace-head .pill {
+  border: 1px solid #3d3d3d;
+  border-radius: 2px;
+  padding: 1px 5px;
+  color: #a8a8a8;
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.code-workspace-hint {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #777;
+  font-size: 8.5px;
+}
+
+.code-workspace-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+.workspace-code-editor {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  resize: none;
+  padding: 8px;
+  border: 1px solid #232a36;
+  border-radius: 4px;
+  background: #12151c;
+  color: #e5e5e5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1.5;
+  outline: none;
+  tab-size: 2;
+}
+
+.workspace-code-editor:focus {
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
+.code-workspace-foot {
+  flex: none;
+  color: #777;
+  font-size: 8.5px;
+}
+
+.code-empty {
+  margin: auto;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 20px;
+  color: #999;
+  font-size: 9.5px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.code-empty-title {
+  color: #d2d2d2;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.code-empty-text {
+  margin: 0;
+}
+
+.code-action,
+.code-node-choice {
+  border: 1px solid #3d3d3d;
+  border-radius: 2px;
+  background: #242424;
+  color: #bdbdbd;
+  padding: 3px 8px;
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.code-action:hover,
+.code-node-choice:hover {
+  background: #2e2e2e;
+  color: #fff;
+}
+
+.code-node-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+
+@media (max-width: 1050px) {
+  .ue-main.mode-split {
+    grid-template-columns: 190px minmax(0, 1fr) minmax(280px, 0.9fr) 185px;
+  }
+
+  .ue-main.mode-code {
+    grid-template-columns: 190px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 820px) {
+  .ue-main.mode-split {
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 0.9fr) 185px;
+  }
+
+  .ue-main.mode-split .graph-panel {
+    grid-column: 1;
+  }
+
+  .ue-main.mode-split .code-panel {
+    grid-column: 2;
+  }
+
+  .ue-main.mode-split .ue-bottom {
+    grid-column: 1 / span 2;
+  }
+
+  .ue-main.mode-split .palette-panel {
+    grid-column: 3;
+  }
+
+  .ue-main.mode-code {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ue-main.mode-code .code-panel,
+  .ue-main.mode-code .ue-bottom {
+    grid-column: 1;
+  }
+}
+
+@media (max-width: 620px) {
+  .code-panel {
+    display: none;
+  }
+}

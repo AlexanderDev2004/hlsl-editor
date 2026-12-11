@@ -38,6 +38,7 @@ import {
   nodeWidth,
   portY,
 } from './layout'
+import { type Document, type Html, type HtmlBuilder } from './legacy-html'
 import { nodesInRect, worldRect } from './marquee'
 import { Message } from './message'
 import {
@@ -71,7 +72,6 @@ import {
   bindingsEqual,
   formatShortcut,
 } from './shortcuts'
-import { type Document, type Html, type HtmlBuilder } from './legacy-html'
 
 function portPosition(
   node: EditorNode,
@@ -307,8 +307,8 @@ function highlightedNodeIds(model: Model): ReadonlySet<string> {
 
 export const view = (model: Model, h: HtmlBuilder<Message>): Document => {
   const graph = toDomainGraph(model)
-  const errors = validate(graph)
   const result = generate(graph, model.shaderTarget)
+  const errors = result.ok ? [] : result.errors
   const errorNodes = new Set(
     errors.flatMap(e => (e.nodeId !== undefined ? [e.nodeId] : [])),
   )
@@ -328,41 +328,65 @@ export const view = (model: Model, h: HtmlBuilder<Message>): Document => {
             titlebarView(h),
             toolbarView(model, h),
             h.div(
-              [h.Class('ue-main')],
+              [h.Class(`ue-main mode-${model.editorMode}`)],
               [
                 h.div(
                   [h.Class('ue-left')],
-                  [viewportPanel(h), detailsPanel(model, h)],
+                  [viewportPanel(model, h), detailsPanel(model, h)],
                 ),
-                graphPanel(model, h, graph, errorPorts, nodeStatuses),
+                model.editorMode === 'code'
+                  ? h.empty
+                  : graphPanel(model, h, graph, errorPorts, nodeStatuses),
+                model.editorMode === 'nodes'
+                  ? h.empty
+                  : workspaceCodeView(model, h),
                 bottomPanel(model, h, result, errors),
-                paletteView(model, h),
+                model.editorMode === 'code' ? h.empty : paletteView(model, h),
                 h.div(
                   [h.Class('mobile-fallback')],
                   [
                     h.div(
                       [h.Class('mobile-preview')],
                       [
-                        h.div([h.Class('material-sphere'), h.AriaLabel('Material preview sphere')]),
+                        h.div([
+                          h.Class('material-sphere'),
+                          h.AriaLabel('Material preview sphere'),
+                        ]),
                         h.div(
                           [h.Class('mobile-copy')],
                           [
                             h.b([], ['M_ShaderGraph']),
                             'Unreal-style material graph for the HLSL = GLSL editor.',
-                            h.span([], [`${model.nodes.length} nodes · ${model.edges.length} edges · fragment shader`]),
+                            h.span(
+                              [],
+                              [
+                                `${model.nodes.length} nodes · ${model.edges.length} edges · fragment shader`,
+                              ],
+                            ),
                           ],
                         ),
                       ],
                     ),
                     h.div(
                       [h.Class('mobile-nodes')],
-                      model.nodes.slice(0, 8).map(node =>
-                        h.span([], [isNodeType(node.type) ? NODE_REGISTRY[node.type].label : node.type]),
-                      ),
+                      model.nodes
+                        .slice(0, 8)
+                        .map(node =>
+                          h.span(
+                            [],
+                            [
+                              isNodeType(node.type)
+                                ? NODE_REGISTRY[node.type].label
+                                : node.type,
+                            ],
+                          ),
+                        ),
                     ),
                     h.div(
                       [h.Class('mobile-note')],
-                      ['The full graph, Details, and Palette panels are laid out for desktop. Open this page on a wider screen to edit.'],
+                      [
+                        'The full graph, Details, and Palette panels are laid out for desktop. Open this page on a wider screen to edit.',
+                      ],
                     ),
                   ],
                 ),
@@ -378,7 +402,14 @@ export const view = (model: Model, h: HtmlBuilder<Message>): Document => {
   }
 }
 
-const UE_MENU_ITEMS = ['File', 'Edit', 'Asset', 'Window', 'Tools', 'Help'] as const
+const UE_MENU_ITEMS = [
+  'File',
+  'Edit',
+  'Asset',
+  'Window',
+  'Tools',
+  'Help',
+] as const
 
 const UE_PALETTE_CATEGORIES = [
   'Input',
@@ -392,6 +423,7 @@ const UE_PALETTE_CATEGORIES = [
 
 const SCENE_NODE_TYPES = new Set([
   'NormalVector',
+  'WorldPosition',
   'MainLightDirection',
   'Camera',
 ])
@@ -418,9 +450,7 @@ function uePanelHead(
     [
       icon === undefined ? h.empty : ueIcon(h, icon, 'head-icon'),
       h.span([], [title]),
-      meta === undefined
-        ? h.empty
-        : h.span([h.Class('head-meta')], [meta]),
+      meta === undefined ? h.empty : h.span([h.Class('head-meta')], [meta]),
       h.div([h.Class('head-tools')], [h.span([], ['×'])]),
     ],
   )
@@ -479,23 +509,124 @@ function titlebarView(h: HtmlBuilder<Message>): Html {
   )
 }
 
+function workspaceModeControl(model: Model, h: HtmlBuilder<Message>): Html {
+  const modes: ReadonlyArray<readonly [Model['editorMode'], string]> = [
+    ['nodes', 'Nodes'],
+    ['split', 'Split'],
+    ['code', 'Code'],
+  ]
+  return h.div(
+    [h.Class('workspace-mode'), h.AriaLabel('Workspace mode')],
+    [
+      h.span([h.Class('workspace-mode-label')], ['Mode']),
+      h.div(
+        [h.Class('ue-seg')],
+        modes.map(([mode, label]) =>
+          h.button(
+            [
+              h.OnClick(Message.ChangedEditorMode({ mode })),
+              h.Class(model.editorMode === mode ? 'active' : ''),
+              h.AriaPressed(model.editorMode === mode ? 'true' : 'false'),
+              h.AriaLabel(`${label} workspace`),
+              h.Title(`${label} workspace`),
+            ],
+            [label],
+          ),
+        ),
+      ),
+    ],
+  )
+}
+
 function toolbarView(model: Model, h: HtmlBuilder<Message>): Html {
   return h.div(
     [h.Class('ue-toolbar')],
     [
-      ueTool(h, 'Save', ['M4 3h12l4 4v14H4z', 'M8 3v6h8V3', 'M8 21v-7h8v7'], Message.RequestedSave()),
+      ueTool(
+        h,
+        'Save',
+        ['M4 3h12l4 4v14H4z', 'M8 3v6h8V3', 'M8 21v-7h8v7'],
+        Message.RequestedSave(),
+      ),
       ueTool(h, 'Browse', ['M3 6h7l2 2h9v11H3z'], Message.RequestedImport()),
-      ueTool(h, 'Apply', ['M12 3a9 9 0 1 0 9 9', 'm8 12 2.5 2.5L16 9'], Message.RequestedPlay()),
-      ueTool(h, 'Search', ['M15.5 15.5 21 21', 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Z'], Message.ClearedSearch()),
+      ueTool(
+        h,
+        'Apply',
+        ['M12 3a9 9 0 1 0 9 9', 'm8 12 2.5 2.5L16 9'],
+        Message.RequestedPlay(),
+      ),
+      ueTool(
+        h,
+        'Search',
+        ['M15.5 15.5 21 21', 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Z'],
+        Message.ClearedSearch(),
+      ),
       h.span([h.Class('ue-tool sep')]),
-      ueTool(h, 'Home', ['m4 11 8-7 8 7', 'M6 10v10h12V10'], Message.ResetView(), 'ue-tool optional'),
-      ueTool(h, 'Hierarchy', ['M9 3h6v5H9z', 'M3 16h6v5H3z', 'M15 16h6v5h-6z', 'M12 8v4M6 16v-2h12v2'], Message.ToggledMinimap(), 'ue-tool optional'),
-      ueTool(h, 'Live Update', ['M20 7v5h-5', 'M19 12a7 7 0 1 0-2 5'], Message.ToggledSimulateLoading(), 'ue-tool optional'),
-      ueTool(h, 'Clean Graph', ['m4 20 5-5', 'm9 15 7-9 3 3-9 7z', 'm5 16 3 3'], undefined, 'ue-tool optional disabled'),
-      ueTool(h, 'Preview State', ['M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12Z', 'M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z'], Message.RequestedPlay(), 'ue-tool optional'),
-      ueTool(h, 'Stats', ['M4 20V4', 'M4 20h16', 'M7 17v-5h3v5z', 'M12 17V9h3v8z', 'M17 17V6h3v11z'], Message.ChangedBottomTab({ tab: 'stats' }), 'ue-tool optional'),
-      ueTool(h, 'Platform Stats', ['M3 4h18v12H3z', 'M8 20h8M12 16v4'], Message.ChangedBottomTab({ tab: 'logs' }), 'ue-tool optional'),
+      ueTool(
+        h,
+        'Home',
+        ['m4 11 8-7 8 7', 'M6 10v10h12V10'],
+        Message.ResetView(),
+        'ue-tool optional',
+      ),
+      ueTool(
+        h,
+        'Hierarchy',
+        [
+          'M9 3h6v5H9z',
+          'M3 16h6v5H3z',
+          'M15 16h6v5h-6z',
+          'M12 8v4M6 16v-2h12v2',
+        ],
+        Message.ToggledMinimap(),
+        'ue-tool optional',
+      ),
+      ueTool(
+        h,
+        'Live Update',
+        ['M20 7v5h-5', 'M19 12a7 7 0 1 0-2 5'],
+        Message.ToggledSimulateLoading(),
+        'ue-tool optional',
+      ),
+      ueTool(
+        h,
+        'Clean Graph',
+        ['m4 20 5-5', 'm9 15 7-9 3 3-9 7z', 'm5 16 3 3'],
+        undefined,
+        'ue-tool optional disabled',
+      ),
+      ueTool(
+        h,
+        'Preview State',
+        [
+          'M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12Z',
+          'M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z',
+        ],
+        Message.RequestedPlay(),
+        'ue-tool optional',
+      ),
+      ueTool(
+        h,
+        'Stats',
+        [
+          'M4 20V4',
+          'M4 20h16',
+          'M7 17v-5h3v5z',
+          'M12 17V9h3v8z',
+          'M17 17V6h3v11z',
+        ],
+        Message.ChangedBottomTab({ tab: 'stats' }),
+        'ue-tool optional',
+      ),
+      ueTool(
+        h,
+        'Platform Stats',
+        ['M3 4h18v12H3z', 'M8 20h8M12 16v4'],
+        Message.ChangedBottomTab({ tab: 'logs' }),
+        'ue-tool optional',
+      ),
       h.span([h.Class('push')]),
+      workspaceModeControl(model, h),
       h.div(
         [h.Class('ue-target')],
         [
@@ -506,7 +637,9 @@ function toolbarView(model: Model, h: HtmlBuilder<Message>): Html {
               h.button(
                 [
                   h.OnClick(Message.ChangedShaderTarget({ target })),
-                  h.AriaPressed(model.shaderTarget === target ? 'true' : 'false'),
+                  h.AriaPressed(
+                    model.shaderTarget === target ? 'true' : 'false',
+                  ),
                   h.AriaLabel(`${target === 'hlsl' ? 'HLSL' : 'GLSL'} target`),
                 ],
                 [target === 'hlsl' ? 'HLSL' : 'GLSL'],
@@ -515,11 +648,21 @@ function toolbarView(model: Model, h: HtmlBuilder<Message>): Html {
           ),
           h.span(
             [h.Class('ue-target-state')],
-            [model.shaderTarget === 'hlsl' ? 'Fragment · SM 6.0' : 'Fragment · GLSL ES 3.0'],
+            [
+              model.shaderTarget === 'hlsl'
+                ? 'Fragment · SM 6.0'
+                : 'Fragment · GLSL ES 3.0',
+            ],
           ),
         ],
       ),
-      ueTool(h, 'Play', ['M8 5v14l11-7z'], Message.RequestedPlay(), 'ue-tool primary'),
+      ueTool(
+        h,
+        'Play',
+        ['M8 5v14l11-7z'],
+        Message.RequestedPlay(),
+        'ue-tool primary',
+      ),
       h.button(
         [
           h.OnClick(Message.OpenedSettings()),
@@ -527,56 +670,129 @@ function toolbarView(model: Model, h: HtmlBuilder<Message>): Html {
           h.AriaLabel('Settings'),
           h.Title('Editor settings'),
         ],
-        [ueIcon(h, ['M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1'])],
+        [
+          ueIcon(h, [
+            'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
+            'M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1',
+          ]),
+        ],
       ),
     ],
   )
 }
 
-function viewportPanel(h: HtmlBuilder<Message>): Html {
+function viewportPanel(model: Model, h: HtmlBuilder<Message>): Html {
+  const meshButton = (mesh: Model['previewMesh'], label: string): Html =>
+    h.button(
+      [
+        h.Class(mesh === model.previewMesh ? 'vp-mesh active' : 'vp-mesh'),
+        h.OnClick(Message.ChangedPreviewMesh({ mesh })),
+        h.AriaLabel(`Preview on ${label.toLowerCase()}`),
+        h.AriaPressed(mesh === model.previewMesh ? 'true' : 'false'),
+        h.Title(`Switch preview to ${label.toLowerCase()}`),
+      ],
+      [label],
+    )
   return h.section(
     [h.Class('ue-panel viewport-panel')],
     [
-      uePanelHead(h, 'Viewport', ['M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12Z', 'M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z']),
+      uePanelHead(h, 'Viewport', [
+        'M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12Z',
+        'M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z',
+      ]),
       h.div(
         [h.Class('ue-panel-body')],
         [
           h.div(
             [h.Class('viewport-toolbar')],
             [
-              h.button([h.Class('vp-btn')], ['Perspective ', h.span([h.Class('chev')], ['▾'])]),
-              h.button([h.Class('vp-btn')], ['Lit ', h.span([h.Class('chev')], ['▾'])]),
-              h.button([h.Class('vp-btn')], ['Show ', h.span([h.Class('chev')], ['▾'])]),
+              h.button(
+                [h.Class('vp-btn')],
+                ['Perspective ', h.span([h.Class('chev')], ['▾'])],
+              ),
+              h.button(
+                [h.Class('vp-btn')],
+                ['Lit ', h.span([h.Class('chev')], ['▾'])],
+              ),
+              h.button(
+                [h.Class('vp-btn')],
+                ['Show ', h.span([h.Class('chev')], ['▾'])],
+              ),
               h.span([h.Class('vp-spacer')]),
-              h.button([h.Class('vp-btn'), h.AriaLabel('Viewport options')], ['⋯']),
+              h.button(
+                [h.Class('vp-btn'), h.AriaLabel('Viewport options')],
+                ['⋯'],
+              ),
             ],
           ),
-          h.div([h.Class('viewport-label')], ['Preview Mesh: Sphere']),
+          h.div(
+            [h.Class('viewport-meta')],
+            [
+              h.span([h.Class('viewport-label')], ['Preview']),
+              h.div(
+                [h.Class('vp-mesh-toggle')],
+                [
+                  meshButton('sphere', 'Sphere'),
+                  meshButton('plane', 'Plane'),
+                  meshButton('box', 'Box'),
+                ],
+              ),
+              h.span([h.Class('viewport-live')], ['GLSL']),
+            ],
+          ),
           h.div(
             [h.Class('viewport-stage')],
             [
-              h.div([
-                h.Class('material-sphere'),
-                h.AriaLabel('Material preview sphere'),
+              h.canvas([
+                h.Id('preview-canvas'),
+                h.Class('preview-canvas'),
+                h.AriaLabel('Live material preview'),
               ]),
+              h.div([h.Id('preview-error'), h.Class('viewport-error')]),
             ],
           ),
           h.div([h.Class('viewport-floor')]),
           h.svg(
             [h.ViewBox('0 0 53 48'), h.Class('axis-gizmo')],
             [
-              h.path([h.D('M26 27V7'), h.Stroke('#d95a5a'), h.StrokeWidth('1.4')]),
-              h.path([h.D('M26 27 47 38'), h.Stroke('#62c46b'), h.StrokeWidth('1.4')]),
-              h.path([h.D('M26 27 6 38'), h.Stroke('#5b9ee8'), h.StrokeWidth('1.4')]),
+              h.path([
+                h.D('M26 27V7'),
+                h.Stroke('#d95a5a'),
+                h.StrokeWidth('1.4'),
+              ]),
+              h.path([
+                h.D('M26 27 47 38'),
+                h.Stroke('#62c46b'),
+                h.StrokeWidth('1.4'),
+              ]),
+              h.path([
+                h.D('M26 27 6 38'),
+                h.Stroke('#5b9ee8'),
+                h.StrokeWidth('1.4'),
+              ]),
               h.circle([h.Cx('26'), h.Cy('27'), h.R('2'), h.Fill('#ddd')]),
-              h.text([h.X('27'), h.Y('6'), h.Fill('#e07a7a'), h.FontSize('7')], ['X']),
-              h.text([h.X('47'), h.Y('42'), h.Fill('#7bd084'), h.FontSize('7')], ['Y']),
-              h.text([h.X('1'), h.Y('42'), h.Fill('#79b2ef'), h.FontSize('7')], ['Z']),
+              h.text(
+                [h.X('27'), h.Y('6'), h.Fill('#e07a7a'), h.FontSize('7')],
+                ['X'],
+              ),
+              h.text(
+                [h.X('47'), h.Y('42'), h.Fill('#7bd084'), h.FontSize('7')],
+                ['Y'],
+              ),
+              h.text(
+                [h.X('1'), h.Y('42'), h.Fill('#79b2ef'), h.FontSize('7')],
+                ['Z'],
+              ),
             ],
           ),
           h.div(
             [h.Class('viewport-icons')],
-            [h.span([], ['◉']), h.span([], ['▦']), h.span([], ['◎']), h.span([], ['▣'])],
+            [
+              h.span([], ['◉']),
+              h.span([], ['▦']),
+              h.span([], ['◎']),
+              h.span([], ['▣']),
+            ],
           ),
         ],
       ),
@@ -585,7 +801,8 @@ function viewportPanel(h: HtmlBuilder<Message>): Html {
 }
 
 function materialSection(model: Model, h: HtmlBuilder<Message>): Html {
-  const target = model.shaderTarget === 'hlsl' ? 'HLSL · SM 6.0' : 'GLSL · ES 3.0'
+  const target =
+    model.shaderTarget === 'hlsl' ? 'HLSL · SM 6.0' : 'GLSL · ES 3.0'
   const row = (label: string, value: string): Html =>
     h.div(
       [h.Class('detail-row')],
@@ -616,10 +833,7 @@ function materialSection(model: Model, h: HtmlBuilder<Message>): Html {
   )
 }
 
-function selectedInspectorView(
-  model: Model,
-  h: HtmlBuilder<Message>,
-): Html {
+function selectedInspectorView(model: Model, h: HtmlBuilder<Message>): Html {
   const selectedGroup = model.groups.find(
     group => group.id === Option.getOrNull(model.selectedGroupId),
   )
@@ -651,9 +865,10 @@ function selectedNodeBadge(model: Model, h: HtmlBuilder<Message>): Html {
   if (selected === undefined) {
     return h.empty
   }
-  return h.span([h.Class('badge')], [
-    'type' in selected ? selected.type : 'Group',
-  ])
+  return h.span(
+    [h.Class('badge')],
+    ['type' in selected ? selected.type : 'Group'],
+  )
 }
 
 function detailsPanel(model: Model, h: HtmlBuilder<Message>): Html {
@@ -672,7 +887,10 @@ function detailsPanel(model: Model, h: HtmlBuilder<Message>): Html {
                 [h.Class('ue-selected-head')],
                 ['Selected node', selectedNodeBadge(model, h)],
               ),
-              h.div([h.Class('ue-selected-body')], [selectedInspectorView(model, h)]),
+              h.div(
+                [h.Class('ue-selected-body')],
+                [selectedInspectorView(model, h)],
+              ),
             ],
           ),
         ],
@@ -701,13 +919,21 @@ function graphPanel(
           h.div(
             [h.Class('head-tools')],
             [
-              h.span([h.Class('pill')], [model.shaderTarget === 'hlsl' ? 'HLSL' : 'GLSL']),
-              h.span([h.Class('pill')], [`${model.nodes.length} / ${model.edges.length}`]),
+              h.span(
+                [h.Class('pill')],
+                [model.shaderTarget === 'hlsl' ? 'HLSL' : 'GLSL'],
+              ),
+              h.span(
+                [h.Class('pill')],
+                [`${model.nodes.length} / ${model.edges.length}`],
+              ),
               h.button(
                 [
                   h.OnClick(Message.ToggledMinimap()),
                   h.Class('head-button'),
-                  h.AriaLabel(model.minimapVisible ? 'Hide minimap' : 'Show minimap'),
+                  h.AriaLabel(
+                    model.minimapVisible ? 'Hide minimap' : 'Show minimap',
+                  ),
                 ],
                 ['Minimap'],
               ),
@@ -717,6 +943,124 @@ function graphPanel(
         ],
       ),
       canvasView(model, h, graph, errorPorts, nodeStatuses),
+    ],
+  )
+}
+
+function codeTargetNode(model: Model): EditorNode | null {
+  const selected = model.nodes.find(
+    node => model.selectedNodeIds.includes(node.id) && node.type === 'Custom',
+  )
+  if (selected !== undefined) {
+    return selected
+  }
+  const customs = model.nodes.filter(node => node.type === 'Custom')
+  return customs.length === 1 ? (customs[0] ?? null) : null
+}
+
+function codeEmptyView(
+  h: HtmlBuilder<Message>,
+  customs: ReadonlyArray<EditorNode>,
+): Html {
+  if (customs.length === 0) {
+    return h.div(
+      [h.Class('code-empty')],
+      [
+        h.div([h.Class('code-empty-title')], ['No Custom node yet.']),
+        h.div(
+          [h.Class('code-empty-text')],
+          [
+            'Add a Custom node to edit its HLSL/GLSL function body here. The node graph and code stay in sync.',
+          ],
+        ),
+        h.button(
+          [
+            h.OnClick(
+              Message.RequestedPaletteAdd({
+                nodeType: 'Custom',
+                x: 220,
+                y: 280,
+              }),
+            ),
+            h.Class('code-action'),
+          ],
+          ['Add Custom node'],
+        ),
+      ],
+    )
+  }
+  return h.div(
+    [h.Class('code-empty')],
+    [
+      h.div([h.Class('code-empty-title')], ['Choose a Custom node']),
+      h.div(
+        [h.Class('code-empty-text')],
+        ['Select which Custom node code should appear in this editor.'],
+      ),
+      h.div(
+        [h.Class('code-node-list')],
+        customs.map(node =>
+          h.button(
+            [
+              h.OnClick(Message.SelectedNode({ nodeId: node.id })),
+              h.Class('code-node-choice'),
+            ],
+            [`${node.id} · Custom HLSL`],
+          ),
+        ),
+      ),
+    ],
+  )
+}
+
+function workspaceCodeView(model: Model, h: HtmlBuilder<Message>): Html {
+  const customs = model.nodes.filter(node => node.type === 'Custom')
+  const node = codeTargetNode(model)
+  const key = model.shaderTarget
+  const label = key.toUpperCase()
+  const code = node === null ? '' : node.params[key]
+  return h.section(
+    [h.Class('ue-panel code-panel')],
+    [
+      h.div(
+        [h.Class('code-workspace-head')],
+        [
+          h.span([h.Class('code-workspace-title')], ['Custom Code']),
+          node === null
+            ? h.span([h.Class('pill')], ['No node'])
+            : h.span([h.Class('pill')], [`${node.id} · ${label}`]),
+          h.span(
+            [h.Class('code-workspace-hint')],
+            [`${label} function body · in0..in3 are float4 · return float`],
+          ),
+        ],
+      ),
+      h.div(
+        [h.Class('code-workspace-body')],
+        [
+          node === null
+            ? codeEmptyView(h, customs)
+            : h.textarea([
+                h.OnInput(value =>
+                  Message.UpdatedParam({
+                    nodeId: node.id,
+                    key,
+                    valueText: value,
+                  }),
+                ),
+                h.Value(typeof code === 'string' ? code : ''),
+                h.Class('workspace-code-editor'),
+                h.AriaLabel(`${node.id} ${key} code editor`),
+                h.Spellcheck(false),
+              ]),
+          h.div(
+            [h.Class('code-workspace-foot')],
+            [
+              'The viewport always compiles GLSL. Switch Target to GLSL to edit the preview shader.',
+            ],
+          ),
+        ],
+      ),
     ],
   )
 }
@@ -735,6 +1079,9 @@ function paletteBadge(type: string): string {
   if (type === 'Multiply') return '×'
   if (type === 'Divide') return '÷'
   if (type === 'DotProduct') return 'dot'
+  if (type === 'Frac') return 'frac'
+  if (type === 'Length') return 'len'
+  if (type === 'Step') return 'step'
   if (type === 'Split') return 'xyz'
   if (type === 'Combine') return 'vec'
   if (type === 'Reroute') return 'wire'
@@ -742,6 +1089,9 @@ function paletteBadge(type: string): string {
   if (type === 'FragmentOutput') return 'frag'
   if (type === 'SampleTexture2D' || type === 'SampleCubemap') return 'tex'
   if (type === 'Camera') return 'cam'
+  if (type === 'UV') return 'uv'
+  if (type === 'Time') return 't'
+  if (type === 'WorldPosition') return 'pos'
   if (!isNodeType(type)) return ''
   const out = NODE_REGISTRY[type].outputs[0]?.valueType ?? 'float'
   return out.replace('float', '') || '1'
@@ -781,7 +1131,10 @@ function paletteView(model: Model, h: HtmlBuilder<Message>): Html {
   return h.aside(
     [h.Class('ue-panel palette-panel')],
     [
-      uePanelHead(h, 'Palette', ['M15.5 15.5 21 21', 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Z']),
+      uePanelHead(h, 'Palette', [
+        'M15.5 15.5 21 21',
+        'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Z',
+      ]),
       h.div(
         [h.Class('palette-search')],
         [
@@ -801,7 +1154,9 @@ function paletteView(model: Model, h: HtmlBuilder<Message>): Html {
           h.select(
             [
               h.Value(model.paletteCategory),
-              h.OnChange(value => Message.ChangedPaletteCategory({ category: value })),
+              h.OnChange(value =>
+                Message.ChangedPaletteCategory({ category: value }),
+              ),
               h.AriaLabel('Palette category'),
             ],
             [
@@ -818,7 +1173,9 @@ function paletteView(model: Model, h: HtmlBuilder<Message>): Html {
         filtered.length === 0
           ? [h.div([h.Class('palette-empty')], ['No matching expressions.'])]
           : UE_PALETTE_CATEGORIES.flatMap(cat => {
-              const types = filtered.filter(type => paletteCategoryFor(type) === cat)
+              const types = filtered.filter(
+                type => paletteCategoryFor(type) === cat,
+              )
               if (types.length === 0) {
                 return []
               }
@@ -889,7 +1246,17 @@ function bottomStatsView(
           h.li([], [h.b([], [`${model.nodes.length}`]), 'nodes']),
           h.li([], [h.b([], [`${model.edges.length}`]), 'edges']),
           h.li([], [h.b([], [`${constants}`]), 'constants']),
-          h.li([], [h.span([h.Class(errors === 0 ? 'ok' : 'warn')], [errors === 0 ? '✓' : '!']), h.b([], [`${errors}`]), 'errors']),
+          h.li(
+            [],
+            [
+              h.span(
+                [h.Class(errors === 0 ? 'ok' : 'warn')],
+                [errors === 0 ? '✓' : '!'],
+              ),
+              h.b([], [`${errors}`]),
+              'errors',
+            ],
+          ),
           h.li([], [h.b([], [model.shaderTarget.toUpperCase()]), 'target']),
           h.li([], [h.b([], [String(model.logs.length)]), 'log entries']),
         ],
@@ -897,11 +1264,23 @@ function bottomStatsView(
       h.div(
         [h.Class('stat-kv')],
         [
-          h.span([], ['Material domain']), h.b([], ['Surface']),
-          h.span([], ['Entry point']), h.b([], [model.shaderTarget === 'hlsl' ? 'main() : SV_Target' : 'void main()']),
-          h.span([], ['Output variable']), h.b([], [model.shaderTarget === 'hlsl' ? 'return _n' : 'fragColor']),
-          h.span([], ['Generated size']), h.b([], [generated]),
-          h.span([], ['Graph status']), h.b([], [model.status === '' ? 'Ready' : model.status]),
+          h.span([], ['Material domain']),
+          h.b([], ['Surface']),
+          h.span([], ['Entry point']),
+          h.b(
+            [],
+            [
+              model.shaderTarget === 'hlsl'
+                ? 'main() : SV_Target'
+                : 'void main()',
+            ],
+          ),
+          h.span([], ['Output variable']),
+          h.b([], [model.shaderTarget === 'hlsl' ? 'return _n' : 'fragColor']),
+          h.span([], ['Generated size']),
+          h.b([], [generated]),
+          h.span([], ['Graph status']),
+          h.b([], [model.status === '' ? 'Ready' : model.status]),
         ],
       ),
     ],
@@ -914,11 +1293,15 @@ function bottomCodeView(
   result: ReturnType<typeof generate>,
 ): Html {
   const label = model.shaderTarget === 'hlsl' ? 'HLSL' : 'GLSL'
-  const filename = model.shaderTarget === 'hlsl' ? 'fragment.hlsl' : 'fragment.glsl'
+  const filename =
+    model.shaderTarget === 'hlsl' ? 'fragment.hlsl' : 'fragment.glsl'
   if (!result.ok) {
     return h.div(
       [h.Class('problems-empty')],
-      [h.span([h.Class('warn')], ['!']), 'Graph is invalid. Fix the problems below.'],
+      [
+        h.span([h.Class('warn')], ['!']),
+        'Graph is invalid. Fix the problems below.',
+      ],
     )
   }
   return h.div(
@@ -996,7 +1379,12 @@ function bottomLogsView(model: Model, h: HtmlBuilder<Message>): Html {
         ],
       ),
       ...(model.logs.length === 0
-        ? [h.div([h.Class('log-empty')], ['No entries yet. Connect nodes or edit the graph.'])]
+        ? [
+            h.div(
+              [h.Class('log-empty')],
+              ['No entries yet. Connect nodes or edit the graph.'],
+            ),
+          ]
         : model.logs.map(entry =>
             h.div(
               [h.Class('log-row')],
@@ -1073,7 +1461,9 @@ function statusBarView(model: Model, h: HtmlBuilder<Message>): Html {
       h.span([], [pending === '' ? 'Ready.' : pending]),
       h.span(
         [h.Class('status-shortcuts')],
-        ['Del delete · Ctrl+G group · Ctrl+C/V copy · right-click canvas to add'],
+        [
+          'Del delete · Ctrl+G group · Ctrl+C/V copy · right-click canvas to add',
+        ],
       ),
     ],
   )
@@ -1134,7 +1524,10 @@ function playPreviewView(model: Model, h: HtmlBuilder<Message>): Html {
           h.span([], ['HEX ']),
           h.b([], [hex]),
           h.br([]),
-          h.span([], [`Target ${model.shaderTarget.toUpperCase()} · CPU preview`]),
+          h.span(
+            [],
+            [`Target ${model.shaderTarget.toUpperCase()} · CPU preview`],
+          ),
         ],
       ),
     ],
@@ -3013,10 +3406,7 @@ function groupInspector(
 const PARAM_INPUT_CLASS =
   'w-full bg-[#12151c] border border-[#232a36] rounded-md px-2.5 py-1.5 text-[12.5px] text-neutral-100 focus:outline-none focus:border-sky-500/50 transition-colors'
 
-function nodePortSummary(
-  h: HtmlBuilder<Message>,
-  node: EditorNode,
-): Html {
+function nodePortSummary(h: HtmlBuilder<Message>, node: EditorNode): Html {
   if (!isNodeType(node.type)) {
     return h.empty
   }
@@ -3036,7 +3426,10 @@ function nodePortSummary(
         h.div(
           [h.Class('detail-pin')],
           [
-            h.span([h.Class('dot'), h.Style({ backgroundColor: typeColor(port.valueType) })]),
+            h.span([
+              h.Class('dot'),
+              h.Style({ backgroundColor: typeColor(port.valueType) }),
+            ]),
             h.span([], [port.name]),
             h.span([h.Class('type')], [port.valueType]),
           ],
@@ -3049,7 +3442,10 @@ function nodePortSummary(
         h.div(
           [h.Class('detail-pin')],
           [
-            h.span([h.Class('dot'), h.Style({ backgroundColor: typeColor(port.valueType) })]),
+            h.span([
+              h.Class('dot'),
+              h.Style({ backgroundColor: typeColor(port.valueType) }),
+            ]),
             h.span([], [port.name]),
             h.span([h.Class('type')], [port.valueType]),
           ],
@@ -3134,10 +3530,36 @@ function inspectorFor(
       ],
     )
   }
+  const codeRow = (pDef: { key: string; label: string }) => {
+    const raw = node.params[pDef.key]
+    const current = typeof raw === 'string' ? raw : ''
+    return h.label(
+      [h.Class('flex flex-col gap-1')],
+      [
+        h.span([h.Class('text-neutral-400')], [pDef.label]),
+        h.textarea([
+          h.OnInput(value =>
+            Message.UpdatedParam({
+              nodeId: node.id,
+              key: pDef.key,
+              valueText: value,
+            }),
+          ),
+          h.Value(current),
+          h.Class('param-code'),
+          h.AriaLabel(`${node.id} ${pDef.key}`),
+        ]),
+      ],
+    )
+  }
   const rows =
     paramDefs !== undefined
       ? paramDefs.map(pDef =>
-          pDef.kind === 'enum' ? enumRow(pDef) : numberRow(pDef.key, 'w-16'),
+          pDef.kind === 'enum'
+            ? enumRow(pDef)
+            : pDef.kind === 'code'
+              ? codeRow(pDef)
+              : numberRow(pDef.key, 'w-16'),
         )
       : keys.map(key => numberRow(key))
   return h.div(

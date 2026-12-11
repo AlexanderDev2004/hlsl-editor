@@ -23,6 +23,24 @@ against a builder-style `h.div([attrs], [children])` builder, so
 Effect UI builders. Keep new UI code in that adapter style until the view is
 ported directly.
 
+## Live WebGL preview
+
+`src/editor/preview.ts` owns the WebGL2 renderer. `App.update` calls
+`syncPreview(generate(graph, 'glsl'), model.previewMesh)`; an invalid graph
+passes `null`, which keeps the last successfully linked program. The renderer
+owns sphere, plane, and box meshes; the plane uses linear UVs and a front-on
+default camera so 2D tiling is not distorted, and the box uses six quads with
+flat per-face normals and a three-quarter default view. `enablePreview()` is
+called only in `entry.ts`, so happy-dom tests render the canvas without creating
+a GL context. The viewport canvas is `#preview-canvas`; `#preview-error` shows
+compile/link messages.
+
+The preview ABI is `vUv`, `vWorldNormal`, `vWorldPosition` from the vertex
+stage; `uCameraPosition`, `uWorldToObject`, `uMainLightDirection`, and `uTime`
+per frame; `TexN` samplers, bound to a procedural checker for 2D textures and a
+flat cubemap for cube textures. The viewport always renders GLSL, even when the
+code panel target is HLSL.
+
 ## Gotchas
 
 - `$.run()` returns a new step. `App.update` must return that step, not the
@@ -46,8 +64,8 @@ ported directly.
 ## Project Notes
 
 - Layout: the UE shell lives in `src/editor/view.ts`; `src/unreal.css` carries
-the scoped Unreal palette and density. Palette clicks add the chosen node at
-the viewport center; bottom tabs switch code targets or show stats/problems/logs.
+  the scoped Unreal palette and density. Palette clicks add the chosen node at
+  the viewport center; bottom tabs switch code targets or show stats/problems/logs.
 - Edges: hover a wire to highlight it and the two nodes it connects; click a
   wire to select it and press `Delete` to remove it. Removing a wire keeps its
   nodes, so the same ports can be connected again.
@@ -63,8 +81,13 @@ the viewport center; bottom tabs switch code targets or show stats/problems/logs
 - Settings: the Settings button opens a panel listing every command. Click
   Record and press the keys to rebind; a conflicting binding is rejected, Esc
   cancels recording, and each row has a Reset. A Windows/macOS toggle controls
-  how shortcuts are displayed (`Ctrl+G` vs `⌘G`). Custom bindings persist in
-  browser storage and load on start.
+  how shortcuts are displayed (`Ctrl+G` vs `⌘G`). Custom bindings, the last
+  Sphere/Plane/Box preview mesh, the preview camera orbit/zoom, and the
+  Nodes/Split/Code workspace mode persist in browser storage and load on start.
+- Workspace modes: `editorMode` is `nodes`, `split`, or `code`. Split places a
+  Custom code panel beside the graph; Code hides the graph and palette and gives
+  the panel the center. The panel edits the selected Custom node's active
+  HLSL/GLSL param through `OnInput`, so code and node params stay in sync.
 - Undo/redo for add, delete, move, group/ungroup, value change, connect
   (history is graph-only, capped at 100).
 - Save to browser storage, load on start, New, Export JSON, Import JSON
@@ -85,3 +108,12 @@ the viewport center; bottom tabs switch code targets or show stats/problems/logs
 - Tests: type system, graph, validation, HLSL + GLSL generation (incl.
   determinism, entry points, texture/scene bindings, and unused-node
   exclusion), numeric evaluation, and Effect UI story/scene tests.
+- Tiling: `Frac`, `Length`, and `Step` reproduce the renderBucket lesson.
+  Import `examples/tiling-grid.json` for the 5x5 circle grid, then edit the
+  grid-size Float2 or radius Float in the Inspector.
+- Custom code: `Custom` has four optional float4 inputs (`in0..in3`), a float
+  output, and `hlsl`/`glsl` string params edited in Details. Emitters inline a
+  `customNode_N` helper; missing code for the active target is a node-scoped
+  error. `examples/custom-tiling-grid.json` uses the default tiling code.
+  Params can be numbers, number arrays, or strings; imports cap strings at
+  20000 characters.

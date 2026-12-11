@@ -2,9 +2,8 @@
 // framework-independent graph domain (packages/graph, packages/shader-nodes).
 
 import { Option, Schema } from 'effect'
-import { modifyFields } from './struct'
 
-import type { Graph } from '@hlsl-editor/graph'
+import type { Graph, ParamValue } from '@hlsl-editor/graph'
 import {
   NODE_REGISTRY,
   createNodeOfType,
@@ -12,6 +11,7 @@ import {
 } from '@hlsl-editor/shader-nodes'
 
 import { DEFAULT_KEYMAP } from './shortcuts'
+import { modifyFields } from './struct'
 
 // EDITOR GRAPH (Schema mirror of the domain graph; ports are derived from
 // the node registry so they are not stored)
@@ -25,7 +25,7 @@ export const EditorNode = Schema.Struct({
   position: Vec2,
   params: Schema.Record(
     Schema.String,
-    Schema.Union([Schema.Number, Schema.Array(Schema.Number)]),
+    Schema.Union([Schema.Number, Schema.Array(Schema.Number), Schema.String]),
   ),
 })
 export type EditorNode = typeof EditorNode.Type
@@ -241,6 +241,16 @@ export const Model = Schema.Struct({
   nextLogId: Schema.Number,
   logPanelOpen: Schema.Boolean,
   shaderTarget: Schema.Union([Schema.Literal('hlsl'), Schema.Literal('glsl')]),
+  previewMesh: Schema.Union([
+    Schema.Literal('sphere'),
+    Schema.Literal('plane'),
+    Schema.Literal('box'),
+  ]),
+  editorMode: Schema.Union([
+    Schema.Literal('nodes'),
+    Schema.Literal('split'),
+    Schema.Literal('code'),
+  ]),
   bottomTab: Schema.Union([
     Schema.Literal('stats'),
     Schema.Literal('hlsl'),
@@ -344,6 +354,8 @@ export function seedModel(): Model {
     nextLogId: 1,
     logPanelOpen: true,
     shaderTarget: 'hlsl',
+    previewMesh: 'sphere',
+    editorMode: 'nodes',
     bottomTab: 'stats',
     paletteCategory: 'all',
     simulateLoading: false,
@@ -352,6 +364,66 @@ export function seedModel(): Model {
     recordingAction: Option.none(),
     shortcutPlatform: 'windows',
     keymap: { ...DEFAULT_KEYMAP },
+  }
+}
+
+// First-run demo: a lit material that exercises the per-fragment ABI
+// (interpolated normal + light direction) so the WebGL viewport shows a
+// shaded sphere instead of a constant color.
+export function seedMaterialModel(): Model {
+  return {
+    ...seedModel(),
+    nodes: [
+      seedNode('n1', 'NormalVector', 360, 300, { Space: 1 }),
+      seedNode('n2', 'MainLightDirection', 360, 480, {}),
+      seedNode('n3', 'DotProduct', 660, 390, {}),
+      seedNode('n4', 'Float4', 660, 560, { x: 0.9, y: 0.45, z: 0.2, w: 1 }),
+      seedNode('n5', 'Multiply', 960, 430, {}),
+      seedNode('n6', 'FragmentOutput', 1260, 430, {}),
+    ],
+    edges: [
+      {
+        id: 'e1',
+        sourceNodeId: 'n1',
+        sourcePort: 'out',
+        targetNodeId: 'n3',
+        targetPort: 'a',
+      },
+      {
+        id: 'e2',
+        sourceNodeId: 'n2',
+        sourcePort: 'out',
+        targetNodeId: 'n3',
+        targetPort: 'b',
+      },
+      {
+        id: 'e3',
+        sourceNodeId: 'n3',
+        sourcePort: 'out',
+        targetNodeId: 'n5',
+        targetPort: 'a',
+      },
+      {
+        id: 'e4',
+        sourceNodeId: 'n4',
+        sourcePort: 'out',
+        targetNodeId: 'n5',
+        targetPort: 'b',
+      },
+      {
+        id: 'e5',
+        sourceNodeId: 'n5',
+        sourcePort: 'out',
+        targetNodeId: 'n6',
+        targetPort: 'color',
+      },
+    ],
+    outputNodeId: Option.some('n6'),
+    nextNode: 7,
+    nextEdge: 6,
+    selectedNodeIds: ['n4'],
+    status:
+      'Seeded demo material. Edit the Float4 color; the viewport updates live.',
   }
 }
 
@@ -418,12 +490,16 @@ export function restoreSnapshot(model: Model, snap: Snapshot): Model {
 // DOMAIN BRIDGE (editor state -> framework-independent graph)
 
 function toMutableParams(
-  params: Record<string, number | ReadonlyArray<number>>,
-): Record<string, number | Array<number>> {
+  params: Record<string, string | number | ReadonlyArray<number>>,
+): Record<string, ParamValue> {
   return Object.fromEntries(
     Object.entries(params).map(([key, value]) => [
       key,
-      typeof value === 'number' ? value : [...value],
+      typeof value === 'string'
+        ? value
+        : typeof value === 'number'
+          ? value
+          : [...value],
     ]),
   )
 }
@@ -460,21 +536,22 @@ export function toDomainGraph(model: Model): Graph {
 // what a hand-edited file contains.
 function sanitizeParams(
   type: string,
-  params: Record<string, number | Array<number>>,
-): Record<string, number | Array<number>> {
+  params: Record<string, ParamValue>,
+): Record<string, ParamValue> {
   if (!isNodeType(type)) {
     return { ...params }
   }
-  const clean: Record<string, number | Array<number>> = {
+  const clean: Record<string, ParamValue> = {
     ...NODE_REGISTRY[type].defaultParams,
   }
   for (const [key, value] of Object.entries(params)) {
-    if (
-      key in NODE_REGISTRY[type].defaultParams &&
-      typeof value === 'number' &&
-      Number.isFinite(value)
-    ) {
+    if (!(key in NODE_REGISTRY[type].defaultParams)) {
+      continue
+    }
+    if (typeof value === 'number' && Number.isFinite(value)) {
       clean[key] = value
+    } else if (typeof value === 'string') {
+      clean[key] = value.slice(0, 20000)
     }
   }
   return clean
@@ -486,7 +563,7 @@ export function fromSerialized(data: {
     id: string
     type: string
     position: { x: number; y: number }
-    params: Record<string, number | Array<number>>
+    params: Record<string, ParamValue>
   }>
   edges: Array<{
     id: string

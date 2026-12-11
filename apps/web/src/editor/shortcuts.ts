@@ -320,9 +320,13 @@ export function isValidBinding(binding: string): boolean {
 
 // PERSISTENCE
 
+// Persisted editor preferences: the shortcut table, the last viewport mesh,
+// and the workspace mode. Older settings fall back to the sphere and Nodes.
 export interface ShortcutSettings {
   readonly platform: ShortcutPlatform
   readonly keymap: Record<string, string>
+  readonly previewMesh: 'sphere' | 'plane' | 'box'
+  readonly editorMode: 'nodes' | 'split' | 'code'
 }
 
 export function isShortcutPlatform(value: unknown): value is ShortcutPlatform {
@@ -334,6 +338,8 @@ export function serializeShortcutSettings(settings: ShortcutSettings): string {
     version: 1,
     platform: settings.platform,
     keymap: settings.keymap,
+    previewMesh: settings.previewMesh,
+    editorMode: settings.editorMode,
   })
 }
 
@@ -370,5 +376,13 @@ export function parseShortcutSettings(raw: unknown): ShortcutSettings | null {
     },
     {},
   )
-  return { platform: raw.platform, keymap }
+  const previewMesh =
+    raw.previewMesh === 'plane' || raw.previewMesh === 'box'
+      ? raw.previewMesh
+      : 'sphere'
+  const editorMode =
+    raw.editorMode === 'split' || raw.editorMode === 'code'
+      ? raw.editorMode
+      : 'nodes'
+  return { platform: raw.platform, keymap, previewMesh, editorMode }
 }

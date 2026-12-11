@@ -1,6 +1,7 @@
 // Deterministic HLSL emitter. Same IR -> byte-identical code.
 // No code is emitted for invalid graphs (callers check validate first).
 
+import type { ParamValue } from "@hlsl-editor/graph";
 import { floatLit, splatCtor, swizzleRead, vecCtor } from "@hlsl-editor/hlsl";
 import type { HlslType } from "@hlsl-editor/shader-types";
 
@@ -13,7 +14,35 @@ const MATH_OP: Record<string, string> = {
   Divide: "/",
 };
 
-function numParam(value: number | Array<number> | undefined, fallback: number): number {
+const CUSTOM_INPUTS = ["in0", "in1", "in2", "in3"] as const;
+
+function customFunctionName(node: IRNode): string {
+  return `customNode_${node.variable.replace(/[^A-Za-z0-9]/g, "")}`;
+}
+
+function indentBlock(code: string, indent: string): string {
+  return code
+    .split("\n")
+    .map((line) => (line.length === 0 ? "" : `${indent}${line}`))
+    .join("\n");
+}
+
+// Custom node inputs are float4 so any port can accept float..float4; widen
+// scalar/vector sources at the call site.
+function toVec4(expr: string, from: HlslType): string {
+  if (from === "float4") {
+    return expr;
+  }
+  if (from === "float3") {
+    return `float4(${expr}, 0.0)`;
+  }
+  if (from === "float2") {
+    return `float4(${expr}, 0.0, 0.0)`;
+  }
+  return `float4(${expr})`;
+}
+
+function numParam(value: ParamValue | undefined, fallback: number): number {
   return typeof value === "number" ? value : fallback;
 }
 
@@ -77,6 +106,12 @@ function exprFor(ir: GraphIR, node: IRNode): string {
       const w = floatLit(numParam(node.params["w"], 0));
       return vecCtor("float4", [x, y, z, w]);
     }
+    case "UV":
+      return "_Uv";
+    case "Time":
+      return "_Time";
+    case "WorldPosition":
+      return "_WorldPosition";
     case "Add":
     case "Subtract":
     case "Multiply":
@@ -100,12 +135,41 @@ function exprFor(ir: GraphIR, node: IRNode): string {
       }
       return `dot(${portRef(ir, a.fromNodeId, a.fromPort)}, ${portRef(ir, b.fromNodeId, b.fromPort)})`;
     }
-    case "SampleTexture2D": {
-      const uv = node.inputs["UV"];
-      if (uv === undefined) {
+    case "Frac": {
+      const src = node.inputs["in"];
+      if (src === undefined) {
         throw new Error(`Missing input for ${node.id}`);
       }
-      const sample = `${texName(node)}.Sample(${samplerName(node)}, ${portRef(ir, uv.fromNodeId, uv.fromPort)})`;
+      return `frac(${portRef(ir, src.fromNodeId, src.fromPort)})`;
+    }
+    case "Length": {
+      const src = node.inputs["in"];
+      if (src === undefined) {
+        throw new Error(`Missing input for ${node.id}`);
+      }
+      return `length(${portRef(ir, src.fromNodeId, src.fromPort)})`;
+    }
+    case "Step": {
+      const edge = node.inputs["edge"];
+      const x = node.inputs["x"];
+      if (edge === undefined || x === undefined) {
+        throw new Error(`Missing inputs for ${node.id}`);
+      }
+      return `step(${portRef(ir, edge.fromNodeId, edge.fromPort)}, ${portRef(ir, x.fromNodeId, x.fromPort)})`;
+    }
+    case "Custom": {
+      const args = CUSTOM_INPUTS.map((name) => {
+        const input = node.inputs[name];
+        return input === undefined
+          ? "float4(0.0, 0.0, 0.0, 0.0)"
+          : toVec4(portRef(ir, input.fromNodeId, input.fromPort), input.fromType);
+      });
+      return `${customFunctionName(node)}(${args.join(", ")})`;
+    }
+    case "SampleTexture2D": {
+      const uv = node.inputs["UV"];
+      const uvExpr = uv === undefined ? "_Uv" : portRef(ir, uv.fromNodeId, uv.fromPort);
+      const sample = `${texName(node)}.Sample(${samplerName(node)}, ${uvExpr})`;
       let value = sample;
       if (enumParam(node, "Type", 0) === 1) {
         value = `unpackNormal(${value})`;
@@ -123,11 +187,11 @@ function exprFor(ir: GraphIR, node: IRNode): string {
       return `${texName(node)}.Sample(${samplerName(node)}, normalize(${portRef(ir, dir.fromNodeId, dir.fromPort)}))`;
     }
     case "NormalVector": {
-      // Object-space transforms the world-space uniform through the
-      // inverse world matrix (standard float4x4 matrix, float3x3 slice).
+      // Object-space transforms the interpolated world-space normal through
+      // the inverse world matrix (standard float4x4 matrix, float3x3 slice).
       return enumParam(node, "Space", 1) === 0
-        ? `normalize(mul((float3x3) _WorldToObject, _NormalVector))`
-        : `normalize(_NormalVector)`;
+        ? `normalize(mul((float3x3) _WorldToObject, _WorldNormal))`
+        : `normalize(_WorldNormal)`;
     }
     case "MainLightDirection":
       return `normalize(_MainLightDirection)`;
@@ -203,13 +267,13 @@ export function portRef(ir: GraphIR, fromNodeId: string, fromPort: string): stri
     return swizzleRead(base, idx as 0 | 1 | 2 | 3);
   }
   if (node.op === "Camera") {
-    // Camera is transparent: each output port resolves straight to its
-    // uniform. Position stays raw; Direction is a unit vector.
+    // Camera is transparent: each output port resolves straight to a stage
+    // value. Position stays raw; Direction is the per-fragment view vector.
     if (fromPort === "Position") {
       return "_CameraPosition";
     }
     if (fromPort === "Direction") {
-      return "normalize(_CameraDirection)";
+      return "normalize(_CameraPosition - _WorldPosition)";
     }
     throw new Error(`Invalid Camera port: ${fromPort}`);
   }
@@ -249,12 +313,16 @@ function withSplat(varExpr: string, from: HlslType, to: HlslType): string {
 export function emitHLSL(ir: GraphIR): string {
   const lines: Array<string> = [];
   const decls: Array<string> = [];
-  let needsNormalUniform = false;
+  let needsUvParam = false;
+  let needsWorldNormalParam = false;
+  let needsWorldPositionParam = false;
   let needsObjectTransform = false;
   let needsLightUniform = false;
-  let needsCameraUniforms = false;
+  let needsCameraPosition = false;
+  let needsTime = false;
   let needsSrgbHelper = false;
   let needsNormalHelper = false;
+  const customHelpers: Array<string> = [];
   for (const node of ir.nodes) {
     if (node.op === "FragmentOutput") {
       continue;
@@ -268,12 +336,16 @@ export function emitHLSL(ir: GraphIR): string {
       continue;
     }
     if (node.op === "Camera") {
-      // Transparent: consumers reference the camera uniforms per port.
-      needsCameraUniforms = true;
+      // Transparent: consumers reference the camera values per port.
+      needsCameraPosition = true;
+      needsWorldPositionParam = true;
       continue;
     }
     if (node.op === "SampleTexture2D") {
       decls.push(`Texture2D ${texName(node)};`, `SamplerState ${samplerName(node)};`);
+      if (node.inputs["UV"] === undefined) {
+        needsUvParam = true;
+      }
       if (enumParam(node, "Type", 0) === 1) {
         needsNormalHelper = true;
       }
@@ -283,26 +355,41 @@ export function emitHLSL(ir: GraphIR): string {
     } else if (node.op === "SampleCubemap") {
       decls.push(`TextureCube ${texName(node)};`, `SamplerState ${samplerName(node)};`);
     } else if (node.op === "NormalVector") {
-      needsNormalUniform = true;
+      needsWorldNormalParam = true;
       if (enumParam(node, "Space", 1) === 0) {
         needsObjectTransform = true;
       }
+    } else if (node.op === "WorldPosition") {
+      needsWorldPositionParam = true;
+    } else if (node.op === "UV") {
+      needsUvParam = true;
+    } else if (node.op === "Time") {
+      needsTime = true;
     } else if (node.op === "MainLightDirection") {
       needsLightUniform = true;
     }
+    if (node.op === "Custom") {
+      const code = node.params["hlsl"];
+      if (typeof code !== "string" || code.trim() === "") {
+        throw new Error(`Custom node ${node.id} has no HLSL code.`);
+      }
+      customHelpers.push(
+        `float ${customFunctionName(node)}(float4 in0, float4 in1, float4 in2, float4 in3)\n{\n${indentBlock(code, "    ")}\n}`,
+      );
+    }
     lines.push(`${node.outType} ${node.variable} = ${exprFor(ir, node)};`);
   }
-  if (needsCameraUniforms) {
-    decls.push("float3 _CameraPosition;", "float3 _CameraDirection;");
-  }
-  if (needsNormalUniform) {
-    decls.push("float3 _NormalVector;");
+  if (needsCameraPosition) {
+    decls.push("float3 _CameraPosition;");
   }
   if (needsObjectTransform) {
     decls.push("float4x4 _WorldToObject;");
   }
   if (needsLightUniform) {
     decls.push("float3 _MainLightDirection;");
+  }
+  if (needsTime) {
+    decls.push("float _Time;");
   }
   // External bindings first, then helper functions, then the entry point.
   const preamble: Array<string> = [];
@@ -315,6 +402,9 @@ export function emitHLSL(ir: GraphIR): string {
   if (needsNormalHelper) {
     preamble.push(UNPACK_NORMAL);
   }
+  if (customHelpers.length > 0) {
+    preamble.push(...customHelpers, "");
+  }
   const out = ir.nodes.find((n) => n.id === ir.outputNodeId);
   if (out === undefined) {
     throw new Error("IR has no output node");
@@ -322,8 +412,25 @@ export function emitHLSL(ir: GraphIR): string {
   lines.push(`float4 ${ir.outputVar} = ${exprFor(ir, out)};`);
   lines.push(`return ${ir.outputVar};`);
   // A pixel shader needs an entry point whose return carries the SV_Target
-  // semantic (the render target output). `main` is the default entry-point
-  // name for fxc and dxc, so the file compiles without extra flags.
+  // semantic (the render target output). Stage inputs become entry-point
+  // parameters with the semantics a host vertex shader writes: UV,
+  // interpolated world normal, and interpolated world position. `main` is the
+  // default entry-point name for fxc and dxc, so the file compiles without
+  // extra flags.
+  const params: Array<string> = [];
+  if (needsUvParam) {
+    params.push("float2 _Uv : TEXCOORD0");
+  }
+  if (needsWorldNormalParam) {
+    params.push("float3 _WorldNormal : NORMAL");
+  }
+  if (needsWorldPositionParam) {
+    params.push("float3 _WorldPosition : TEXCOORD1");
+  }
+  const signature =
+    params.length === 0
+      ? "float4 main() : SV_Target"
+      : `float4 main(${params.join(", ")}) : SV_Target`;
   const body = lines.map((line) => `    ${line}`);
-  return [...preamble, "float4 main() : SV_Target", "{", ...body, "}", ""].join("\n");
+  return [...preamble, signature, "{", ...body, "}", ""].join("\n");
 }

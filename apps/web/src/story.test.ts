@@ -15,6 +15,8 @@ import {
   update,
 } from './main'
 
+const PersistedSettings = Schema.Struct({ json: Schema.String })
+
 describe('editor update', () => {
   test('RequestedPaletteAdd adds the chosen expression and selects it', () => {
     story(
@@ -45,6 +47,69 @@ describe('editor update', () => {
       model((m: Model) => {
         expect(m.bottomTab).toBe('logs')
         expect(m.logPanelOpen).toBe(true)
+      }),
+    )
+  })
+
+  test('ChangedPreviewMesh switches preview meshes and persists the choice', () => {
+    story(
+      update,
+      given(seedModel()),
+      message(Message.ChangedPreviewMesh({ mesh: 'plane' })),
+      Command.expectArgs(PersistSettings, args => {
+        const { json } = Schema.decodeUnknownSync(PersistedSettings)(args)
+        expect(JSON.parse(json)).toMatchObject({
+          previewMesh: 'plane',
+        })
+      }),
+      Command.resolve(PersistSettings, Message.CompletedPersistSettings()),
+      model((m: Model) => {
+        expect(m.previewMesh).toBe('plane')
+        expect(m.status).toContain('Plane')
+      }),
+      message(Message.ChangedPreviewMesh({ mesh: 'box' })),
+      Command.expectArgs(PersistSettings, args => {
+        const { json } = Schema.decodeUnknownSync(PersistedSettings)(args)
+        expect(JSON.parse(json)).toMatchObject({
+          previewMesh: 'box',
+        })
+      }),
+      Command.resolve(PersistSettings, Message.CompletedPersistSettings()),
+      model((m: Model) => {
+        expect(m.previewMesh).toBe('box')
+        expect(m.status).toContain('Box')
+      }),
+      message(Message.ChangedPreviewMesh({ mesh: 'bogus' })),
+      Command.expectNone(),
+      model((m: Model) => {
+        expect(m.previewMesh).toBe('box')
+      }),
+    )
+  })
+
+  test('ChangedEditorMode switches the workspace and persists it', () => {
+    story(
+      update,
+      given(seedModel()),
+      message(Message.ChangedEditorMode({ mode: 'split' })),
+      Command.expectArgs(PersistSettings, args => {
+        const { json } = Schema.decodeUnknownSync(PersistedSettings)(args)
+        expect(JSON.parse(json)).toMatchObject({ editorMode: 'split' })
+      }),
+      Command.resolve(PersistSettings, Message.CompletedPersistSettings()),
+      model((m: Model) => {
+        expect(m.editorMode).toBe('split')
+        expect(m.status).toContain('Split')
+      }),
+      message(Message.ChangedEditorMode({ mode: 'code' })),
+      Command.resolve(PersistSettings, Message.CompletedPersistSettings()),
+      model((m: Model) => {
+        expect(m.editorMode).toBe('code')
+      }),
+      message(Message.ChangedEditorMode({ mode: 'bogus' })),
+      Command.expectNone(),
+      model((m: Model) => {
+        expect(m.editorMode).toBe('code')
       }),
     )
   })
@@ -169,8 +234,14 @@ describe('editor update', () => {
         const SavedGraph = Schema.Struct({
           edges: Schema.Array(
             Schema.Struct({
-              source: Schema.Struct({ nodeId: Schema.String, port: Schema.String }),
-              target: Schema.Struct({ nodeId: Schema.String, port: Schema.String }),
+              source: Schema.Struct({
+                nodeId: Schema.String,
+                port: Schema.String,
+              }),
+              target: Schema.Struct({
+                nodeId: Schema.String,
+                port: Schema.String,
+              }),
             }),
           ),
         })
@@ -1200,7 +1271,7 @@ describe('editor update', () => {
     )
   })
 
-  test('CompletedLoadSettings applies a stored keymap', () => {
+  test('CompletedLoadSettings applies stored shortcuts and preview mesh', () => {
     story(
       update,
       given(seedModel()),
@@ -1217,6 +1288,26 @@ describe('editor update', () => {
         expect(m.shortcutPlatform).toBe('macos')
         expect(m.keymap['copy']).toBe('Mod+P')
         expect(m.keymap['paste']).toBe('Mod+V')
+        // Settings saved before the mesh/mode preferences existed use defaults.
+        expect(m.previewMesh).toBe('sphere')
+        expect(m.editorMode).toBe('nodes')
+      }),
+      message(
+        Message.CompletedLoadSettings({
+          json: JSON.stringify({
+            version: 1,
+            platform: 'windows',
+            keymap: { paste: 'Mod+U' },
+            previewMesh: 'box',
+            editorMode: 'code',
+          }),
+        }),
+      ),
+      model((m: Model) => {
+        expect(m.shortcutPlatform).toBe('windows')
+        expect(m.keymap['paste']).toBe('Mod+U')
+        expect(m.previewMesh).toBe('box')
+        expect(m.editorMode).toBe('code')
       }),
     )
   })
@@ -1231,7 +1322,8 @@ describe('editor update', () => {
       }),
       message(Message.CompletedLoadEmpty()),
       model((m: Model) => {
-        expect(m.nodes).toHaveLength(4)
+        expect(m.nodes).toHaveLength(6)
+        expect(m.nodes.some(n => n.type === 'Float4')).toBe(true)
         expect(m.shortcutPlatform).toBe('macos')
         expect(m.keymap['copy']).toBe('Mod+P')
       }),
@@ -1780,6 +1872,30 @@ describe('texture and scene nodes', () => {
         expect(sample?.params['Type']).toBe(1)
         expect(m.logs[0]?.level).toBe('info')
         expect(m.logs[0]?.text).toContain('Set n5.Type to 1')
+      }),
+    )
+  })
+
+  test('Custom code params commit as strings', () => {
+    story(
+      update,
+      given(seedModel()),
+      message(Message.ChangedNewNodeType({ nodeType: 'Custom' })),
+      message(Message.RequestedAddNode({ x: 120, y: 120 })),
+      message(
+        Message.UpdatedParam({
+          nodeId: 'n5',
+          key: 'hlsl',
+          valueText: 'return in0.x;',
+        }),
+      ),
+      Command.expectNone(),
+      model((m: Model) => {
+        const custom = m.nodes.find(n => n.id === 'n5')
+        expect(custom?.type).toBe('Custom')
+        expect(custom?.params['hlsl']).toBe('return in0.x;')
+        expect(m.logs[0]?.level).toBe('info')
+        expect(m.logs[0]?.text).toContain('Updated n5.hlsl code')
       }),
     )
   })

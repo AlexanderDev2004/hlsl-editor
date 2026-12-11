@@ -1,4 +1,4 @@
-import type { Graph } from "@hlsl-editor/graph";
+import type { Graph, ParamValue } from "@hlsl-editor/graph";
 import type { HlslType } from "@hlsl-editor/shader-types";
 
 import { err, type CompilerError } from "./errors";
@@ -24,6 +24,27 @@ export type GenerateResult =
   | { ok: true; code: string }
   | { ok: false; errors: Array<CompilerError> };
 
+// A Custom node must carry code for the target being generated: the viewport
+// compiles GLSL, while the Shader Code panel can show either target. Missing
+// code is a node-scoped error, not a silent passthrough.
+function customCodeError(graph: Graph, target: ShaderTarget): CompilerError | null {
+  const key = target === "glsl" ? "glsl" : "hlsl";
+  for (const node of graph.nodes) {
+    if (node.type !== "Custom") {
+      continue;
+    }
+    const code = node.params[key];
+    if (typeof code !== "string" || code.trim() === "") {
+      return err(
+        "InvalidGraph",
+        `Custom node ${node.id} has no ${key.toUpperCase()} code. Fill the ${key.toUpperCase()} field in Details.`,
+        node.id,
+      );
+    }
+  }
+  return null;
+}
+
 // Dependency-based generation: validate -> IR -> target emitter.
 // Invalid graphs produce errors, never misleading code. HLSL stays the
 // default so existing callers keep their output unchanged.
@@ -31,6 +52,10 @@ export function generate(graph: Graph, target: ShaderTarget = "hlsl"): GenerateR
   const errors = validate(graph);
   if (errors.length > 0) {
     return { ok: false, errors };
+  }
+  const codeError = customCodeError(graph, target);
+  if (codeError !== null) {
+    return { ok: false, errors: [codeError] };
   }
   try {
     const ir = toIR(graph);
@@ -190,14 +215,54 @@ function evalIrNodes(ir: GraphIR): Map<string, Array<number>> {
         values.set(node.id, [...portValue(src)]);
         break;
       }
+      case "Frac": {
+        const src = node.inputs["in"];
+        if (src === undefined) {
+          throw new Error(`Missing input for ${node.id}`);
+        }
+        values.set(
+          node.id,
+          portValue(src).map((v) => v - Math.floor(v)),
+        );
+        break;
+      }
+      case "Length": {
+        const src = node.inputs["in"];
+        if (src === undefined) {
+          throw new Error(`Missing input for ${node.id}`);
+        }
+        values.set(node.id, [Math.hypot(...portValue(src))]);
+        break;
+      }
+      case "Step": {
+        const edge = node.inputs["edge"];
+        const x = node.inputs["x"];
+        if (edge === undefined || x === undefined) {
+          throw new Error(`Missing inputs for ${node.id}`);
+        }
+        const edgeValue = portValue(edge)[0] as number;
+        const xValue = portValue(x)[0] as number;
+        values.set(node.id, [xValue >= edgeValue ? 1 : 0]);
+        break;
+      }
       case "SampleTexture2D":
       case "SampleCubemap":
         throw new Error(`Sample Texture (${node.id}) reads GPU data the CPU preview cannot know.`);
+      case "UV":
+      case "WorldPosition":
+      case "Time":
+        throw new Error(
+          `Stage input (${node.id}) is supplied per fragment by the GPU; the CPU preview cannot evaluate it.`,
+        );
       case "NormalVector":
       case "MainLightDirection":
       case "Camera":
         throw new Error(
           `Scene input (${node.id}) is bound by the engine at runtime; the CPU preview cannot evaluate it.`,
+        );
+      case "Custom":
+        throw new Error(
+          `Custom node (${node.id}) runs arbitrary shader code; the CPU preview cannot evaluate it.`,
         );
       case "FragmentOutput": {
         const src = node.inputs["color"];
@@ -262,6 +327,6 @@ export function evaluateNode(graph: Graph, nodeId: string): NodeEvaluateResult {
   }
 }
 
-function paramNumber(value: number | Array<number> | undefined, fallback: number): number {
+function paramNumber(value: ParamValue | undefined, fallback: number): number {
   return typeof value === "number" ? value : fallback;
 }

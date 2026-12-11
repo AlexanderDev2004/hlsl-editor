@@ -189,7 +189,13 @@ export function upstreamPortType(
     node.type === "Float" ||
     node.type === "Float2" ||
     node.type === "Float3" ||
-    node.type === "Float4"
+    node.type === "Float4" ||
+    node.type === "UV" ||
+    node.type === "Time" ||
+    node.type === "WorldPosition" ||
+    node.type === "Length" ||
+    node.type === "Step" ||
+    node.type === "Custom"
   ) {
     return outDef.valueType;
   }
@@ -209,7 +215,7 @@ export function upstreamPortType(
   if (node.type === "Split") {
     return "float";
   }
-  if (node.type === "Preview") {
+  if (node.type === "Preview" || node.type === "Frac") {
     return inputActualType(graph, nodeId, "in", seen);
   }
   if (node.type === "DotProduct") {

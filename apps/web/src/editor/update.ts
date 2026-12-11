@@ -2,9 +2,8 @@
 // only when a side effect is needed, the Commands that request it.
 
 import { Option, Predicate } from 'effect'
-import type { Command } from '@effect/ui'
-import { modifyFields } from './struct'
 
+import type { Command } from '@effect/ui'
 import {
   evaluateGraph,
   generate,
@@ -46,7 +45,7 @@ import {
   fromSerialized,
   pushHistory,
   restoreSnapshot,
-  seedModel,
+  seedMaterialModel,
   takeSnapshot,
   toDomainGraph,
 } from './model'
@@ -67,6 +66,7 @@ import {
   parseShortcutSettings,
   serializeShortcutSettings,
 } from './shortcuts'
+import { modifyFields } from './struct'
 
 type UpdateReturn = Readonly<{
   model: Model
@@ -75,6 +75,21 @@ type UpdateReturn = Readonly<{
 
 function withStatus(model: Model, status: string): Model {
   return modifyFields(model, { status: () => status })
+}
+
+// Clone node params while turning readonly arrays into mutable arrays. Custom
+// code params are strings and must pass through untouched.
+function cloneParams(params: EditorNode['params']): EditorNode['params'] {
+  const next: Record<string, string | number | ReadonlyArray<number>> = {}
+  for (const [key, value] of Object.entries(params)) {
+    next[key] =
+      typeof value === 'string'
+        ? value
+        : typeof value === 'number'
+          ? value
+          : [...value]
+  }
+  return next
 }
 
 // Logs a session-console entry (newest first, capped) and mirrors it into
@@ -1127,6 +1142,14 @@ function isBottomTab(value: string): value is Model['bottomTab'] {
   )
 }
 
+function isPreviewMesh(value: string): value is Model['previewMesh'] {
+  return value === 'sphere' || value === 'plane' || value === 'box'
+}
+
+function isEditorMode(value: string): value is Model['editorMode'] {
+  return value === 'nodes' || value === 'split' || value === 'code'
+}
+
 export const update = (model: Model, message: Message): UpdateReturn =>
   Message.match(message, {
     RequestedAddNode: ({ x, y }) => ({
@@ -1153,7 +1176,11 @@ export const update = (model: Model, message: Message): UpdateReturn =>
         model: modifyFields(model, {
           bottomTab: () => tab,
           shaderTarget: () =>
-            tab === 'glsl' ? 'glsl' : tab === 'hlsl' ? 'hlsl' : model.shaderTarget,
+            tab === 'glsl'
+              ? 'glsl'
+              : tab === 'hlsl'
+                ? 'hlsl'
+                : model.shaderTarget,
           logPanelOpen: () => tab === 'logs',
         }),
       }
@@ -1218,6 +1245,28 @@ export const update = (model: Model, message: Message): UpdateReturn =>
           'system',
           `Shader target: ${label}.`,
         ),
+      }
+    },
+    ChangedPreviewMesh: ({ mesh }) => {
+      if (!isPreviewMesh(mesh)) {
+        return { model }
+      }
+      return {
+        model: modifyFields(model, {
+          previewMesh: () => mesh,
+          status: () =>
+            `Preview mesh: ${mesh === 'plane' ? 'Plane' : mesh === 'box' ? 'Box' : 'Sphere'}.`,
+        }),
+        commands: [
+          PersistSettings.make({
+            json: serializeShortcutSettings({
+              platform: model.shortcutPlatform,
+              keymap: model.keymap,
+              previewMesh: mesh,
+              editorMode: model.editorMode,
+            }),
+          }),
+        ],
       }
     },
     StartedNodeDrag: ({ nodeId, x, y }) => ({
@@ -1857,6 +1906,8 @@ export const update = (model: Model, message: Message): UpdateReturn =>
             json: serializeShortcutSettings({
               platform: model.shortcutPlatform,
               keymap,
+              previewMesh: model.previewMesh,
+              editorMode: model.editorMode,
             }),
           }),
         ],
@@ -1880,6 +1931,8 @@ export const update = (model: Model, message: Message): UpdateReturn =>
             json: serializeShortcutSettings({
               platform: model.shortcutPlatform,
               keymap,
+              previewMesh: model.previewMesh,
+              editorMode: model.editorMode,
             }),
           }),
         ],
@@ -1898,6 +1951,8 @@ export const update = (model: Model, message: Message): UpdateReturn =>
             json: serializeShortcutSettings({
               platform: model.shortcutPlatform,
               keymap,
+              previewMesh: model.previewMesh,
+              editorMode: model.editorMode,
             }),
           }),
         ],
@@ -1914,6 +1969,30 @@ export const update = (model: Model, message: Message): UpdateReturn =>
             json: serializeShortcutSettings({
               platform,
               keymap: model.keymap,
+              previewMesh: model.previewMesh,
+              editorMode: model.editorMode,
+            }),
+          }),
+        ],
+      }
+    },
+    ChangedEditorMode: ({ mode }) => {
+      if (!isEditorMode(mode)) {
+        return { model }
+      }
+      return {
+        model: modifyFields(model, {
+          editorMode: () => mode,
+          status: () =>
+            `Editor mode: ${mode === 'nodes' ? 'Nodes' : mode === 'split' ? 'Split' : 'Code'}.`,
+        }),
+        commands: [
+          PersistSettings.make({
+            json: serializeShortcutSettings({
+              platform: model.shortcutPlatform,
+              keymap: model.keymap,
+              previewMesh: model.previewMesh,
+              editorMode: mode,
             }),
           }),
         ],
@@ -1928,6 +2007,8 @@ export const update = (model: Model, message: Message): UpdateReturn =>
         model: modifyFields(model, {
           shortcutPlatform: () => settings.platform,
           keymap: () => settings.keymap,
+          previewMesh: () => settings.previewMesh,
+          editorMode: () => settings.editorMode,
         }),
       }
     },
@@ -2120,15 +2201,44 @@ export const update = (model: Model, message: Message): UpdateReturn =>
       model: modifyFields(model, { nodeMenu: () => Option.none() }),
     }),
     UpdatedParam: ({ nodeId, key, valueText }) => {
+      const node = model.nodes.find(n => n.id === nodeId)
+      if (node === undefined || node.params[key] === undefined) {
+        return { model }
+      }
+      const defaultParam = isNodeType(node.type)
+        ? NODE_REGISTRY[node.type].defaultParams[key]
+        : undefined
+      if (typeof defaultParam === 'string') {
+        const code = valueText.slice(0, 20000)
+        if (node.params[key] === code) {
+          return { model }
+        }
+        const base = pushHistory(model)
+        return {
+          model: modifyFields(
+            withLog(base, 'info', `Updated ${nodeId}.${key} code.`),
+            {
+              nodes: () =>
+                base.nodes.map(n => {
+                  if (n.id !== nodeId) {
+                    return n
+                  }
+                  const params: Record<
+                    string,
+                    string | number | ReadonlyArray<number>
+                  > = { ...n.params }
+                  params[key] = code
+                  return { ...n, params }
+                }),
+            },
+          ),
+        }
+      }
       const value = Number.parseFloat(valueText)
       if (!Number.isFinite(value)) {
         return {
           model: withLog(model, 'warning', `Invalid number: "${valueText}".`),
         }
-      }
-      const node = model.nodes.find(n => n.id === nodeId)
-      if (node === undefined || node.params[key] === undefined) {
-        return { model }
       }
       if (node.params[key] === value) {
         return { model }
@@ -2200,12 +2310,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
             x: node.position.x + offset,
             y: node.position.y + offset,
           },
-          params: Object.fromEntries(
-            Object.entries(node.params).map(([key, value]) => [
-              key,
-              typeof value === 'number' ? value : [...value],
-            ]),
-          ),
+          params: cloneParams(node.params),
         }
       })
       let nextEdge = model.nextEdge
@@ -2357,7 +2462,11 @@ export const update = (model: Model, message: Message): UpdateReturn =>
     },
     CompletedLoadEmpty: () => ({
       model: modifyFields(
-        withLog(seedModel(), 'system', 'No saved graph. Demo graph loaded.'),
+        withLog(
+          seedMaterialModel(),
+          'system',
+          'No saved graph. Demo graph loaded.',
+        ),
         {
           shortcutPlatform: () => model.shortcutPlatform,
           keymap: () => model.keymap,
@@ -2366,7 +2475,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
     }),
     FailedLoadGraph: ({ reason }) => ({
       model: withLog(
-        modifyFields(seedModel(), {
+        modifyFields(seedMaterialModel(), {
           shortcutPlatform: () => model.shortcutPlatform,
           keymap: () => model.keymap,
         }),

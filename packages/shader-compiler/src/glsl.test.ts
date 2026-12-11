@@ -161,10 +161,10 @@ describe("glsl generation", () => {
     return g;
   }
 
-  test("world-space normals read the GLSL uniform", () => {
+  test("world-space normals read the interpolated GLSL varying", () => {
     const code = glsl(sceneGraph("NormalVector"));
-    expect(code).toContain("uniform vec3 uNormalVector;");
-    expect(code).toContain("vec3 v0 = normalize(uNormalVector);");
+    expect(code).toContain("in vec3 vWorldNormal;");
+    expect(code).toContain("vec3 v0 = normalize(vWorldNormal);");
     expect(code).toContain("vec3 v1 = v0;");
     expect(code).toContain("fragColor = vec4(v1.x, v1.x, v1.x, v1.x);");
     expect(code).not.toContain("uWorldToObject");
@@ -173,7 +173,7 @@ describe("glsl generation", () => {
   test("object-space normals transform through the world-to-object matrix", () => {
     const code = glsl(sceneGraph("NormalVector", { Space: 0 }));
     expect(code).toContain("uniform mat4 uWorldToObject;");
-    expect(code).toContain("vec3 v0 = normalize(mat3(uWorldToObject) * uNormalVector);");
+    expect(code).toContain("vec3 v0 = normalize(mat3(uWorldToObject) * vWorldNormal);");
   });
 
   test("main light direction is a normalized uniform", () => {
@@ -191,19 +191,125 @@ describe("glsl generation", () => {
     g = addEdge(g, edge("e2", "split", "x", "out", "color"));
     const code = glsl(g);
     expect(code).toContain("uniform vec3 uCameraPosition;");
-    expect(code).toContain("uniform vec3 uCameraDirection;");
+    expect(code).toContain("in vec3 vWorldPosition;");
+    expect(code).not.toContain("uCameraDirection");
     expect(code).toContain("vec3 v0 = uCameraPosition;");
     expect(code).toContain("fragColor = vec4(v0.x, v0.x, v0.x, v0.x);");
   });
 
-  test("camera direction is normalized at the reference site", () => {
+  test("camera direction is the per-fragment view vector", () => {
     let g = createGraph();
     g = addNode(g, createNodeOfType("Camera", "cam", { x: 0, y: 0 }, {}));
     g = addNode(g, createNodeOfType("Split", "split", { x: 0, y: 0 }, {}));
     g = addNode(g, outputNode("out"));
     g = addEdge(g, edge("e1", "cam", "Direction", "split", "in"));
     g = addEdge(g, edge("e2", "split", "x", "out", "color"));
-    expect(glsl(g)).toContain("vec3 v0 = normalize(uCameraDirection);");
+    expect(glsl(g)).toContain("vec3 v0 = normalize(uCameraPosition - vWorldPosition);");
+  });
+
+  test("UV is a per-fragment varying", () => {
+    let g = createGraph();
+    g = addNode(g, createNodeOfType("UV", "uv", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("Split", "split", { x: 0, y: 0 }, {}));
+    g = addNode(g, outputNode("out"));
+    g = addEdge(g, edge("e1", "uv", "out", "split", "in"));
+    g = addEdge(g, edge("e2", "split", "x", "out", "color"));
+    const code = glsl(g);
+    expect(code).toContain("in vec2 vUv;");
+    expect(code).toContain("vec2 v0 = vUv;");
+    expect(code).toContain("vec2 v1 = v0;");
+    expect(code).toContain("fragColor = vec4(v1.x, v1.x, v1.x, v1.x);");
+  });
+
+  test("Time is a host-updated uniform", () => {
+    let g = createGraph();
+    g = addNode(g, createNodeOfType("Time", "time", { x: 0, y: 0 }, {}));
+    g = addNode(g, outputNode("out"));
+    g = addEdge(g, edge("e1", "time", "out", "out", "color"));
+    const code = glsl(g);
+    expect(code).toContain("uniform float uTime;");
+    expect(code).toContain("float v0 = uTime;");
+    expect(code).toContain("fragColor = vec4(v0, v0, v0, v0);");
+  });
+
+  test("World Position is a per-fragment varying", () => {
+    let g = createGraph();
+    g = addNode(g, createNodeOfType("WorldPosition", "pos", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("Split", "split", { x: 0, y: 0 }, {}));
+    g = addNode(g, outputNode("out"));
+    g = addEdge(g, edge("e1", "pos", "out", "split", "in"));
+    g = addEdge(g, edge("e2", "split", "x", "out", "color"));
+    const code = glsl(g);
+    expect(code).toContain("in vec3 vWorldPosition;");
+    expect(code).toContain("vec3 v0 = vWorldPosition;");
+  });
+
+  test("texture sampling defaults to UV0 when UV is unconnected", () => {
+    let g = createGraph();
+    g = addNode(g, createNodeOfType("SampleTexture2D", "tex", { x: 0, y: 0 }, {}));
+    g = addNode(g, outputNode("out"));
+    g = addEdge(g, edge("e1", "tex", "RGBA", "out", "color"));
+    const code = glsl(g);
+    expect(code).toContain("in vec2 vUv;");
+    expect(code).toContain("uniform sampler2D Tex0;");
+    expect(code).toContain("texture(Tex0, vUv)");
+  });
+
+  test("lit material composes a normal, a light, and a color", () => {
+    let g = createGraph();
+    g = addNode(g, createNodeOfType("NormalVector", "n", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("MainLightDirection", "l", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("DotProduct", "d", { x: 0, y: 0 }, {}));
+    g = addNode(
+      g,
+      createNodeOfType("Float4", "c", { x: 0, y: 0 }, { x: 0.9, y: 0.45, z: 0.2, w: 1 }),
+    );
+    g = addNode(g, createNodeOfType("Multiply", "m", { x: 0, y: 0 }, {}));
+    g = addNode(g, outputNode("out"));
+    g = addEdge(g, edge("e1", "n", "out", "d", "a"));
+    g = addEdge(g, edge("e2", "l", "out", "d", "b"));
+    g = addEdge(g, edge("e3", "d", "out", "m", "a"));
+    g = addEdge(g, edge("e4", "c", "out", "m", "b"));
+    g = addEdge(g, edge("e5", "m", "out", "out", "color"));
+    const code = glsl(g);
+    expect(code).toContain("in vec3 vWorldNormal;");
+    expect(code).toContain("uniform vec3 uMainLightDirection;");
+    expect(code).toContain("normalize(vWorldNormal)");
+    expect(code).toContain("normalize(uMainLightDirection)");
+    expect(code).toMatch(/float v\d+ = dot\(v\d+, v\d+\);/);
+    expect(code).toContain("vec4(0.9, 0.45, 0.2, 1.0)");
+    expect(code).toContain("fragColor =");
+  });
+
+  test("tiling grid composes frac, length, and step", () => {
+    let g = createGraph();
+    g = addNode(g, createNodeOfType("UV", "uv", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("Float2", "grid", { x: 0, y: 0 }, { x: 5, y: 5 }));
+    g = addNode(g, createNodeOfType("Multiply", "mul", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("Frac", "frac", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("Float2", "center", { x: 0, y: 0 }, { x: 0.5, y: 0.5 }));
+    g = addNode(g, createNodeOfType("Subtract", "sub", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("Length", "len", { x: 0, y: 0 }, {}));
+    g = addNode(g, createNodeOfType("Float", "radius", { x: 0, y: 0 }, { value: 0.3 }));
+    g = addNode(g, createNodeOfType("Step", "step", { x: 0, y: 0 }, {}));
+    g = addNode(g, outputNode("out"));
+    g = addEdge(g, edge("e1", "uv", "out", "mul", "a"));
+    g = addEdge(g, edge("e2", "grid", "out", "mul", "b"));
+    g = addEdge(g, edge("e3", "mul", "out", "frac", "in"));
+    g = addEdge(g, edge("e4", "center", "out", "sub", "a"));
+    g = addEdge(g, edge("e5", "frac", "out", "sub", "b"));
+    g = addEdge(g, edge("e6", "sub", "out", "len", "in"));
+    g = addEdge(g, edge("e7", "len", "out", "step", "edge"));
+    g = addEdge(g, edge("e8", "radius", "out", "step", "x"));
+    g = addEdge(g, edge("e9", "step", "out", "out", "color"));
+    const code = glsl(g);
+    expect(code).toContain("in vec2 vUv;");
+    expect(code).toContain("fract(");
+    expect(code).toContain("length(");
+    expect(code).toContain("step(");
+    expect(code).toContain("vec2(5.0, 5.0)");
+    expect(code).toContain("vec2(0.5, 0.5)");
+    expect(code).toContain("fragColor = vec4(");
   });
 
   test("reroutes stay transparent to GLSL codegen", () => {
