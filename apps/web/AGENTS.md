@@ -88,6 +88,22 @@ code panel target is HLSL.
   Custom code panel beside the graph; Code hides the graph and palette and gives
   the panel the center. The panel edits the selected Custom node's active
   HLSL/GLSL param through `OnInput`, so code and node params stay in sync.
+- Learning hub: `apps/web/public/learn.html`, `learn.css`, `learn.js`, and
+  `learn-data.js` form a static bilingual study page. The title bar's Learn
+  button runs the `OpenLearn` Command and opens the page in a new tab. Its
+  Socratic drill stores language, track, skill levels, queue, and review state
+  in `localStorage` key `hlsl-editor:learn:v1`; it is independent of editor
+  state.
+- Learn practice links: each skill maps to an example id in
+  `learn-data.js` (`custom-tiling-grid`, `tiling-grid`, or `lit-material`).
+  The link opens `/?example=<id>` in a new tab. `LoadInitialGraph` resolves the
+  id through `src/editor/examples.ts`, applies it without writing storage, and
+  removes the query with `history.replaceState`, so a reload uses the saved
+  graph. Only Save persists the example. Learn also passes `target=hlsl` or
+  `target=glsl` from the active track; the load applies that target for the tab
+  without changing saved settings.
+- Example graphs: `examples/*.json` are imported as text by
+  `src/editor/examples.ts`; keep the Learn ids and the `EXAMPLES` keys in sync.
 - Undo/redo for add, delete, move, group/ungroup, value change, connect
   (history is graph-only, capped at 100).
 - Save to browser storage, load on start, New, Export JSON, Import JSON

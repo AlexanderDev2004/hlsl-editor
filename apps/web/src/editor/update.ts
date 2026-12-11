@@ -18,8 +18,9 @@ import { isValidGroupColor, normalizeHexColor } from './color-picker'
 import {
   CopyShader,
   DownloadJson,
-  LoadGraph,
+  LoadInitialGraph,
   LoadSettings,
+  OpenLearn,
   PersistGraph,
   PersistSettings,
   PickImportFile,
@@ -2460,6 +2461,22 @@ export const update = (model: Model, message: Message): UpdateReturn =>
         ),
       }
     },
+    CompletedLoadExample: ({ json, name, target }) => {
+      const loaded = applyImported(model, json, false)
+      if (loaded.logs[0]?.level !== 'success') {
+        return { model: loaded }
+      }
+      const next =
+        target === null
+          ? loaded
+          : modifyFields(loaded, {
+              shaderTarget: () => target,
+              bottomTab: () => target,
+            })
+      return {
+        model: withStatus(next, `Loaded example graph: ${name}.`),
+      }
+    },
     CompletedLoadEmpty: () => ({
       model: modifyFields(
         withLog(
@@ -2598,6 +2615,11 @@ export const update = (model: Model, message: Message): UpdateReturn =>
     DismissedPlay: () => ({
       model: modifyFields(model, { play: () => Option.none() }),
     }),
+    RequestedLearn: () => ({
+      model,
+      commands: [OpenLearn.make()],
+    }),
+    CompletedOpenLearn: () => ({ model }),
     ToggledLogPanel: () => {
       const open = !model.logPanelOpen
       return {
@@ -2615,5 +2637,5 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 
 export const init: () => UpdateReturn = () => ({
   model: emptyModel(),
-  commands: [LoadGraph.make(), LoadSettings.make()],
+  commands: [LoadInitialGraph.make(), LoadSettings.make()],
 })

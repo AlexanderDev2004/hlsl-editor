@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "nodes": [
+    { "id": "n1", "type": "NormalVector", "position": { "x": 360, "y": 300 }, "params": { "Space": 1 } },
+    { "id": "n2", "type": "MainLightDirection", "position": { "x": 360, "y": 480 }, "params": {} },
+    { "id": "n3", "type": "DotProduct", "position": { "x": 660, "y": 390 }, "params": {} },
+    { "id": "n4", "type": "Float4", "position": { "x": 660, "y": 560 }, "params": { "x": 0.9, "y": 0.45, "z": 0.2, "w": 1 } },
+    { "id": "n5", "type": "Multiply", "position": { "x": 960, "y": 430 }, "params": {} },
+    { "id": "n6", "type": "FragmentOutput", "position": { "x": 1260, "y": 430 }, "params": {} }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": { "nodeId": "n1", "port": "out" },
+      "target": { "nodeId": "n3", "port": "a" }
+    },
+    {
+      "id": "e2",
+      "source": { "nodeId": "n2", "port": "out" },
+      "target": { "nodeId": "n3", "port": "b" }
+    },
+    {
+      "id": "e3",
+      "source": { "nodeId": "n3", "port": "out" },
+      "target": { "nodeId": "n5", "port": "a" }
+    },
+    {
+      "id": "e4",
+      "source": { "nodeId": "n4", "port": "out" },
+      "target": { "nodeId": "n5", "port": "b" }
+    },
+    {
+      "id": "e5",
+      "source": { "nodeId": "n5", "port": "out" },
+      "target": { "nodeId": "n6", "port": "color" }
+    }
+  ],
+  "outputNodeId": "n6"
+}

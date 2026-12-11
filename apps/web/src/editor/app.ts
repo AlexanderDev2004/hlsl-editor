@@ -2,7 +2,7 @@ import { type Command, Head, View } from '@effect/ui'
 import { Html } from '@effect/ui/html'
 import { generate } from '@hlsl-editor/shader-compiler'
 
-import { LoadGraph, LoadSettings } from './commands'
+import { LoadInitialGraph, LoadSettings } from './commands'
 import { legacyH } from './legacy-html'
 import { Message } from './message'
 import { Model, emptyModel, toDomainGraph } from './model'
@@ -16,7 +16,7 @@ export const App = Html.component({
   model: Model,
   message: Message,
 }).make({
-  init: $ => $.set(emptyModel()).run(LoadGraph.make()).run(LoadSettings.make()),
+  init: $ => $.set(emptyModel()).run(LoadInitialGraph.make()).run(LoadSettings.make()),
   update: ($, message) => {
     const result = update($.model, message)
     let step = $.set(result.model)

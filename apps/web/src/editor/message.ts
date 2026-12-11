@@ -146,6 +146,13 @@ export const Message = UiSchema.TaggedEnum({
   CompletedPersistGraph: {},
   FailedPersistGraph: { reason: Schema.String },
   CompletedLoadGraph: { json: Schema.String },
+  CompletedLoadExample: {
+    json: Schema.String,
+    name: Schema.String,
+    target: Schema.NullOr(
+      Schema.Union([Schema.Literal('hlsl'), Schema.Literal('glsl')]),
+    ),
+  },
   CompletedLoadEmpty: {},
   FailedLoadGraph: { reason: Schema.String },
   RequestedNew: {},
@@ -160,6 +167,8 @@ export const Message = UiSchema.TaggedEnum({
   FailedCopyShader: { reason: Schema.String },
   RequestedPlay: {},
   DismissedPlay: {},
+  RequestedLearn: {},
+  CompletedOpenLearn: {},
   ToggledLogPanel: {},
   PressedClearLogs: {},
   DismissedStatus: {},

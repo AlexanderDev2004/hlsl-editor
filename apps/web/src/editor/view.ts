@@ -495,6 +495,22 @@ function titlebarView(h: HtmlBuilder<Message>): Html {
               ),
             ],
           ),
+          h.button(
+            [
+              h.OnClick(Message.RequestedLearn()),
+              h.Class('title-learn'),
+              h.AriaLabel('Learn HLSL and GLSL'),
+              h.Title('Open the learning hub'),
+            ],
+            [
+              ueIcon(h, [
+                'M4 4h6v16H4z',
+                'M14 4h6v16h-6z',
+                'M10 7h4M10 11h4M10 15h4',
+              ]),
+              h.span([], ['Learn']),
+            ],
+          ),
         ],
       ),
       h.div(

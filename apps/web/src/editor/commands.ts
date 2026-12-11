@@ -7,6 +7,7 @@ import { Command } from '@effect/ui'
 
 import { Message } from './message'
 import { SETTINGS_KEY, STORAGE_KEY } from './model'
+import { EXAMPLES, isExampleId } from './examples'
 
 function storage(): Storage | null {
   try {
@@ -39,8 +40,30 @@ export const PersistGraph = Command.make(
     ),
 )
 
-export const LoadGraph = Command.make('LoadGraph', {}, () =>
+export const LoadInitialGraph = Command.make('LoadInitialGraph', {}, () =>
   Effect.sync(() => {
+    const params = new URLSearchParams(window.location.search)
+    const exampleId = params.get('example')
+    if (isExampleId(exampleId)) {
+      const requestedTarget = params.get('target')
+      const target =
+        requestedTarget === 'hlsl' || requestedTarget === 'glsl'
+          ? requestedTarget
+          : null
+      params.delete('example')
+      params.delete('target')
+      const search = params.toString()
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${search === '' ? '' : `?${search}`}${window.location.hash}`,
+      )
+      return Message.CompletedLoadExample({
+        json: EXAMPLES[exampleId].text,
+        name: EXAMPLES[exampleId].label,
+        target,
+      })
+    }
     const store = storage()
     if (store === null) {
       return Message.CompletedLoadEmpty()
@@ -95,6 +118,15 @@ export const PersistSettings = Command.make(
         ),
       ),
     ),
+)
+
+// The learning hub is a static page shipped from apps/web/public. Opening it
+// from a command keeps update pure and avoids an effectful view handler.
+export const OpenLearn = Command.make('OpenLearn', {}, () =>
+  Effect.sync(() => {
+    window.open('./learn.html', '_blank', 'noopener,noreferrer')
+    return Message.CompletedOpenLearn()
+  }).pipe(Effect.catch(() => Effect.succeed(Message.CompletedOpenLearn()))),
 )
 
 export const DownloadJson = Command.make(

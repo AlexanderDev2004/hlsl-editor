@@ -73,8 +73,12 @@ Fragment Output) is seeded on first run, so the viewport has something real to
 show. Clear site data or click New to start from an empty graph. Import
 `examples/tiling-grid.json` to load the 5x5 tiling-circle lesson from the
 renderBucket tutorial, or `examples/custom-tiling-grid.json` to load the same
-material through the Custom HLSL node. Use the Sphere/Plane/Box toggle above the
-viewport to inspect 2D patterns on a flat quad or the material on a 3D cube.
+material through the Custom HLSL node. You can also open
+`/?example=tiling-grid`, `/?example=custom-tiling-grid`, or
+`/?example=lit-material` to load a shipped example directly; the query is
+removed after loading so a reload falls back to your saved graph. Use the
+Sphere/Plane/Box toggle above the viewport to inspect 2D patterns on a flat quad
+or the material on a 3D cube.
 
 ## 7. Build
 
@@ -246,6 +250,15 @@ work unchanged.
   the graph and palette and gives the editor the full center. In the editor,
   HLSL/GLSL edits update the selected Custom node immediately, and node changes
   appear in the editor on the next render.
+- Learn: the title bar's Learn button opens the bilingual `learn.html` study hub.
+  It includes a HLSL/GLSL skill map, a short diagnostic, one-question-at-a-time
+  Socratic practice with spaced review, curated official, free, and optional
+  paid resources, and practice cards that open a matching example graph in the
+  editor (`?example=tiling-grid`, `custom-tiling-grid`, or `lit-material`).
+  The active Learn track is passed as `target=hlsl` or `target=glsl`, so the
+  editor's generated code matches the lesson. Loading an example does not
+  overwrite the saved graph until Save. Progress and language are saved in the
+  learn page's storage.
 - Live viewport: the left Viewport renders the generated GLSL on a WebGL2
   sphere, plane, or box. The toolbar's Sphere/Plane/Box toggle switches meshes;
   the plane uses linear UVs so tiling and texture examples are not wrapped
@@ -327,14 +340,19 @@ work unchanged.
 - Tiling math: `Frac`, `Length`, and `Step` reproduce the renderBucket HLSL
   lesson. `examples/tiling-grid.json` is the 5x5 circle grid:
   `frac(UV * gridSize)`, `length(position - frac(...))`, then
-  `step(distance, radius)`. Import it from the toolbar, then edit grid size or
-  radius in the Inspector to see the grid change live.
+  `step(distance, radius)`. Import it from the toolbar or open
+  `/?example=tiling-grid`, then edit grid size or radius in the Inspector to see
+  the grid change live.
+- Lit material example: `examples/lit-material.json` connects Normal Vector and
+  Main Light Direction through Dot Product, multiplies by a Float4 color, and
+  writes Fragment Output. It is the example behind the Learn page's lighting
+  practice card (`/?example=lit-material`).
 - Custom code: the `Custom HLSL` node has four `float4` inputs (`in0..in3`), a
   `float` output, and separate HLSL/GLSL code fields. Missing code for the
   active target is a Problems error; the GLSL field drives the live viewport.
   Import `examples/custom-tiling-grid.json` for the default tiling code, then
   edit either field in Details or the larger Split/Code editor.
-- 214 tests: type system, graph, validation, HLSL + GLSL generation (incl.
+- 216 tests: type system, graph, validation, HLSL + GLSL generation (incl.
   determinism, entry points, stage inputs, texture/scene/tiling/custom
   bindings, and unused-node exclusion), numeric evaluation, Effect UI
   story/scene tests.

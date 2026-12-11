@@ -89,7 +89,8 @@ Built by topo walk from `FragmentOutput`; nodes unreachable from output excluded
 ## Undo/redo & persistence
 
 - History: stack of serialized graphs (cap 100), push on commit ops (add/delete/move-end/value/connect/disconnect); move drag pushes once on pointer-up.
-- Persistence: `localStorage key hlsl-editor:graph:v1`; Export downloads `graph.json`; Import validates version + migrates. Editor settings (`hlsl-editor:settings:v1`) store shortcut bindings, the last Sphere/Plane/Box preview mesh, and the Nodes/Split/Code workspace mode; `hlsl-editor:preview-camera:v1` stores yaw, pitch, and zoom distance.
+- Persistence: `localStorage key hlsl-editor:graph:v1`; Export downloads `graph.json`; Import validates version + migrates. Editor settings (`hlsl-editor:settings:v1`) store shortcut bindings, the last Sphere/Plane/Box preview mesh, and the Nodes/Split/Code workspace mode; `hlsl-editor:preview-camera:v1` stores yaw, pitch, and zoom distance. The Learn page stores its own bilingual progress in `hlsl-editor:learn:v1`.
+- Example links: `LoadInitialGraph` checks `?example=<id>` on startup against `apps/web/src/editor/examples.ts`, applies the example graph without writing storage, then removes the query with `history.replaceState`. A normal startup falls back to the saved graph. Learn practice links open these URLs in a new tab and add `target=hlsl|glsl` from the active track; that target applies to the tab without persisting settings.
 
 ## Future seams
 

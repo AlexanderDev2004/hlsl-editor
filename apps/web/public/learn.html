@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Belajar HLSL dan GLSL dengan peta kemampuan, latihan Socratic, dan sumber resmi."
+    />
+    <title>Learn HLSL &amp; GLSL — HLSL = GLSL</title>
+    <link rel="stylesheet" href="./learn.css" />
+  </head>
+  <body>
+    <div class="learn-shell">
+      <header class="learn-header">
+        <a class="brand" href="/" aria-label="Back to the shader editor">
+          <span class="brand-mark">GL</span>
+          <span class="brand-name">HLSL = GLSL</span>
+          <span class="brand-learn">Learn</span>
+        </a>
+        <div class="header-controls">
+          <div class="seg" id="track-switch" aria-label="Shader language">
+            <button type="button" data-track="hlsl">HLSL</button>
+            <button type="button" data-track="glsl">GLSL</button>
+          </div>
+          <div class="seg" id="lang-switch" aria-label="Language">
+            <button type="button" data-lang="id">ID</button>
+            <button type="button" data-lang="en">EN</button>
+          </div>
+        </div>
+      </header>
+
+      <main>
+        <section class="hero">
+          <div class="eyebrow" id="hero-eyebrow">Socratic study hub</div>
+          <h1 id="hero-title">Belajar shader dengan bertanya, bukan menyalin.</h1>
+          <p class="hero-sub" id="hero-sub">
+            Satu pertanyaan setiap kali. Jawab dulu, baru lihat penjelasan.
+            Progres tersimpan di browser ini.
+          </p>
+          <div class="hero-meta">
+            <span class="track-pill" id="track-pill">HLSL</span>
+            <span id="saved-note">Progres disimpan lokal.</span>
+            <a class="editor-link" href="/" id="back-link">Kembali ke editor</a>
+          </div>
+        </section>
+
+        <div class="layout">
+          <aside class="card map-card" id="map-card" aria-labelledby="map-title">
+            <div class="card-head">
+              <div>
+                <div class="eyebrow" id="map-eyebrow">Level 0–5</div>
+                <h2 id="map-title">Peta kemampuan</h2>
+              </div>
+              <button type="button" class="quiet" id="reset">Reset progres</button>
+            </div>
+            <div class="overall" id="overall"></div>
+            <div class="skill-list" id="skill-list"></div>
+            <p class="legend" id="map-legend"></p>
+          </aside>
+
+          <section class="card drill-card" id="drill" aria-labelledby="drill-title">
+            <div class="card-head">
+              <div>
+                <div class="eyebrow" id="drill-eyebrow">Diagnostik</div>
+                <h2 id="drill-title">Latihan Socratic</h2>
+              </div>
+              <div class="drill-tools">
+                <span class="progress-pill" id="drill-progress">0 / 15</span>
+                <button type="button" class="quiet" id="show-progress">Lihat peta</button>
+              </div>
+            </div>
+            <div id="drill-body"></div>
+          </section>
+        </div>
+
+        <section class="examples" aria-labelledby="examples-title">
+          <div class="section-head">
+            <div>
+              <div class="eyebrow" id="examples-eyebrow">Dari soal ke graph</div>
+              <h2 id="examples-title">Contoh graph di editor</h2>
+            </div>
+            <p id="examples-sub"></p>
+          </div>
+          <div class="example-grid" id="example-grid"></div>
+        </section>
+
+        <section class="resources" aria-labelledby="resources-title">
+          <div class="section-head">
+            <div>
+              <div class="eyebrow" id="resources-eyebrow">Kurasi sumber</div>
+              <h2 id="resources-title">Sumber belajar</h2>
+            </div>
+            <p id="resources-sub"></p>
+          </div>
+          <div class="resource-groups" id="resource-groups"></div>
+          <p class="paid-note" id="paid-note"></p>
+        </section>
+      </main>
+
+      <footer class="learn-footer">
+        <span>HLSL = GLSL · Learn</span>
+        <a href="/">Editor</a>
+      </footer>
+    </div>
+    <script type="module" src="./learn.js"></script>
+  </body>
+</html>

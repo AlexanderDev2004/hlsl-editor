@@ -3,7 +3,13 @@ import { describe, expect, test } from 'vitest'
 
 import { validate } from '@hlsl-editor/shader-compiler'
 
-import { CopyShader, PersistGraph, PersistSettings } from './editor/commands'
+import {
+  CopyShader,
+  OpenLearn,
+  PersistGraph,
+  PersistSettings,
+} from './editor/commands'
+import { EXAMPLES, isExampleId } from './editor/examples'
 import { Command, given, message, model, story } from './editor/story-harness'
 import {
   Message,
@@ -110,6 +116,19 @@ describe('editor update', () => {
       Command.expectNone(),
       model((m: Model) => {
         expect(m.editorMode).toBe('code')
+      }),
+    )
+  })
+
+  test('RequestedLearn opens the learning hub', () => {
+    story(
+      update,
+      given(seedModel()),
+      message(Message.RequestedLearn()),
+      Command.expectHas(OpenLearn),
+      Command.resolve(OpenLearn, Message.CompletedOpenLearn()),
+      model((m: Model) => {
+        expect(m.nodes).toHaveLength(4)
       }),
     )
   })
@@ -1707,6 +1726,31 @@ describe('editor update', () => {
         expect(m.collapsed).toHaveLength(1)
         expect(m.collapsed[0]?.name).toBe('Inputs')
         expect(m.nextCollapsed).toBe(2)
+      }),
+    )
+  })
+
+  test('CompletedLoadExample loads an example graph and reports it', () => {
+    expect(isExampleId('lit-material')).toBe(true)
+    expect(isExampleId('missing-example')).toBe(false)
+    const example = EXAMPLES['lit-material']
+    story(
+      update,
+      given(emptyModel()),
+      message(
+        Message.CompletedLoadExample({
+          json: example.text,
+          name: example.label,
+          target: 'glsl',
+        }),
+      ),
+      model((m: Model) => {
+        expect(m.nodes).toHaveLength(6)
+        expect(m.edges).toHaveLength(5)
+        expect(m.shaderTarget).toBe('glsl')
+        expect(m.bottomTab).toBe('glsl')
+        expect(m.status).toBe('Loaded example graph: Lit Material.')
+        expect(m.logs[0]?.level).toBe('success')
       }),
     )
   })

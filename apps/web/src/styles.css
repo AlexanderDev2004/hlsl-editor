@@ -157,7 +157,52 @@
   border-color: rgba(56, 189, 248, 0.5);
 }
 
+.ue-tool { text-decoration: none; }
+
+.title-learn {
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #3d4d61;
+  border-radius: 3px;
+  background: #1b2a3a;
+  color: #b8d9ff;
+  padding: 0 7px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.title-learn svg {
+  width: 12px;
+  height: 12px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+}
+
+.title-learn:hover {
+  background: #24384e;
+  color: #fff;
+}
+
 /* Workspace modes: Nodes, Split (graph + code), Code. */
+@media (max-width: 1450px) {
+  .ue-target-state {
+    display: none;
+  }
+
+  .ue-tool.optional span {
+    display: none;
+  }
+
+  .ue-tool.optional {
+    padding: 0 5px;
+  }
+}
+
 .workspace-mode {
   display: flex;
   align-items: center;
